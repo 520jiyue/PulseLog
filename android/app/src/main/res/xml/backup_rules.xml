@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 及以下：排除健康数据库与病历附件保险库，禁止进入 Google Auto Backup。 -->
+<full-backup-content>
+    <exclude domain="database" path="." />
+    <exclude domain="file" path="vault" />
+    <exclude domain="file" path="pulselog" />
+    <exclude domain="sharedpref" path="." />
+</full-backup-content>
