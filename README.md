@@ -1,5 +1,9 @@
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
+<p align="center">
+  <img src="docs/brand/pulselog.png" width="94" height="94" alt="PulseLog">
+</p>
+
 <h1 align="center">PulseLog</h1>
 
 <p align="center"><strong>把日常习惯、手环读数和就诊资料放在同一条时间线上。</strong></p>
@@ -65,6 +69,8 @@
 | [SHA-256 校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk.sha256) | 核对下载内容是否完整 |
 | [最新版](https://github.com/520jiyue/PulseLog/releases/latest) · [所有版本](https://github.com/520jiyue/PulseLog/releases) | 查看安装包、版本说明和已知限制 |
 | [v1.0.0 源码](https://github.com/520jiyue/PulseLog/tree/v1.0.0) | 查看本次正式版对应的源代码 |
+
+本页展示的是新版图标。已发布的 v1.0.0 安装包仍使用原图标。
 
 1. 在手机上下载 `.apk`，打开文件，按 Android 的系统提示安装。GitHub 自动提供的 Source code 压缩包仅供开发使用。
 2. 首次打开会进入「助手」。点左下角 **四格按钮** 进入「今日」，无需填写模型密钥。

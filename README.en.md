@@ -1,5 +1,9 @@
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
+<p align="center">
+  <img src="docs/brand/pulselog.png" width="94" height="94" alt="PulseLog">
+</p>
+
 <h1 align="center">PulseLog</h1>
 
 <p align="center"><strong>Your daily habits, wearable readings and medical history on one timeline.</strong></p>
@@ -65,6 +69,8 @@ All screens were rendered from the app using an isolated test database with synt
 | [SHA-256 checksum](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk.sha256) | Check the downloaded APK |
 | [Latest release](https://github.com/520jiyue/PulseLog/releases/latest) · [Release history](https://github.com/520jiyue/PulseLog/releases) | Packages, notes and known limitations |
 | [v1.0.0 source](https://github.com/520jiyue/PulseLog/tree/v1.0.0) | Source code for the published build |
+
+The logo above is new. The published v1.0.0 APK still uses the previous icon.
 
 Download the APK on your phone and open it to install. The source archives are for developers. If Android reports a signature conflict with a previous debug build, keep the old installation until you have restored a backup successfully on a separate device.
 
