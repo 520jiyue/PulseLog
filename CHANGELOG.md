@@ -1,0 +1,25 @@
+[PulseLog 首页](README.md) / **版本记录**　·　[全部发布包](https://github.com/520jiyue/PulseLog/releases)
+
+# 版本记录
+
+## [v1.0.0](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.0) · 2026-12-31
+
+首个 Android 正式版，构建号 1。支持 Android 7.0 及以上，通用 APK 包含 ARMv7、ARM64 和 x86-64。
+
+### 日常与档案
+
+- 今日时间线按日期与分类查看记录，支持历史补记、饮水分组和手表高频采样明细。
+- 生活页提供饮水目标、餐食、睡眠分期和运动趋势。体征页支持体重标尺与多时间范围趋势。
+- 档案集中管理健康卡、病历附件、检验报告、就诊摘要、用药和复查计划。
+
+### 接入与数据管理
+
+- 可选配置 AI 助手，支持照片记餐、补充日期、编辑并确认草稿。
+- 支持小米运动健康非官方同步、GPX 运动文件与 CSV 体征文件导入。
+- 提供本地数据库及附件加密、应用锁、加密备份恢复和 JSON / CSV 明文导出。
+
+### 发布验收范围
+
+本版发布时通过 Flutter 静态分析和 85 项自动化测试，在 Android 16 x86-64 模拟器完成安装与页面检查。尚未完成 ARM 真机和 iOS 验收，发布时未联网复测小米登录和第三方模型。
+
+[下载 APK](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk) · [校验与测试版迁移](docs/backup.md) · [使用教程](docs/guide.md)
