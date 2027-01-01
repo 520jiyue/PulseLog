@@ -10,15 +10,15 @@
 
 <br />
 
-[![Release](https://img.shields.io/badge/Release-v1.0.0-E11D48?style=flat-square)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.0)
-[![Android](https://img.shields.io/badge/Android-7.0%2B-0F172A?style=flat-square&logo=android&logoColor=white)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/Release-v1.0.1-E11D48?style=flat-square)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.1)
+[![Android](https://img.shields.io/badge/Android-7.0%2B-0F172A?style=flat-square&logo=android&logoColor=white)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.1)
 [![Flutter](https://img.shields.io/badge/Flutter-3.50.4-0A84FF?style=flat-square&logo=flutter&logoColor=white)](pubspec.yaml)
 [![SQLCipher](https://img.shields.io/badge/Storage-SQLCipher-334155?style=flat-square&logo=sqlite&logoColor=white)](lib/core/database)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
 <br />
 
-**[↓ 下载 Android 安装包 (79.2 MiB)](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk)**
+**[↓ 下载 Android 安装包 (79.9 MiB)](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk)**
 &nbsp;·&nbsp;
 [使用手册](docs/guide.md)
 &nbsp;·&nbsp;
@@ -64,7 +64,7 @@
   </tr>
 </table>
 
-> **提示**：日常记录与病历可完全离线使用，无需配置 AI 或登录账号。本页展示的是新版图标，已发布的 `v1.0.0` 安装包仍使用原图标。
+> **提示**：日常记录与病历可完全离线使用，无需配置 AI 或登录账号。`v1.0.1` 已内置新版 3D 珊瑚红心形桌面图标，与 `v1.0.0` 同签名可无缝覆盖更新。
 
 ---
 
@@ -72,21 +72,21 @@
 
 | 资源 | 说明 |
 | --- | --- |
-| **[PulseLog-v1.0.0-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk)** | Android 7.0+ 通用包（ARMv7 / ARM64 / x86-64） |
-| [SHA-256 校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk.sha256) | 核对安装包完整性 |
-| [所有版本](https://github.com/520jiyue/PulseLog/releases) · [v1.0.0 源码](https://github.com/520jiyue/PulseLog/tree/v1.0.0) | 历史版本、说明与源码 |
+| **[PulseLog-v1.0.1-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk)** | Android 7.0+ 通用包（ARMv7 / ARM64 / x86-64） |
+| [SHA-256 校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk.sha256) | 核对安装包完整性 |
+| [所有版本](https://github.com/520jiyue/PulseLog/releases) · [v1.0.1 源码](https://github.com/520jiyue/PulseLog/tree/v1.0.1) | 历史版本、说明与源码 |
 
 <details>
 <summary><strong>校验 APK（Windows PowerShell） &amp; 迁移提示</strong></summary>
 
 ```powershell
-(Get-FileHash .\PulseLog-v1.0.0-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
+(Get-FileHash .\PulseLog-v1.0.1-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 
 预期值：
 
 ```text
-22c0396295d3c8f27c84d045d87e5177034d63dc8ea9003dbc2553d17273ac2f
+580ae0f233ef97288d20a2d311a014674bdb3d3b8148b399caf1ab9ad31f9959
 ```
 
 > 正式版与调试版签名不同，覆盖安装可能冲突。如旧版中有真实数据，请先[导出并验证加密备份](docs/backup.md#从测试版迁移或换手机)。
@@ -181,7 +181,7 @@ Android 正式版默认开启防截屏与后台遮盖。提交 [Issue](https://g
 
 <div align="center">
 
-**v1.0.0 · 2026-12-31** · 通过静态分析与 85 项自动化测试 · 仅作个人记录整理，不提供医疗诊断或处方
+**v1.0.1 · 2027-01-01** · 沿用正式签名并更新 3D 图标与新版项目首页 · 仅作个人记录整理，不提供医疗诊断或处方
 
 [MIT License](LICENSE) · [反馈问题](https://github.com/520jiyue/PulseLog/issues) · [回到顶部 ↑](#pulselog)
 

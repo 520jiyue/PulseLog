@@ -2,6 +2,15 @@
 
 # 版本记录
 
+## [v1.0.1](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.1) · 2027-01-01
+
+构建号 2，沿用 `v1.0.0` 正式签名（可无缝覆盖安装）。
+
+- 采用新版 3D 珊瑚红心形桌面图标（Android 全尺寸 mipmap + 自适应图标 + iOS 全尺寸）。
+- 全面重排中英文项目首页 [README.md](README.md) 与 [README.en.md](README.en.md)，精简结构并将详细操作导航至 `docs/`。
+
+[下载 APK](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk) · [SHA-256 校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk.sha256)
+
 ## [v1.0.0](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.0) · 2026-12-31
 
 首个 Android 正式版，构建号 1。支持 Android 7.0 及以上，通用 APK 包含 ARMv7、ARM64 和 x86-64。

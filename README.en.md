@@ -10,15 +10,15 @@ Local-first · No account required · Encrypted on device · Bring your own AI &
 
 <br />
 
-[![Release](https://img.shields.io/badge/Release-v1.0.0-E11D48?style=flat-square)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.0)
-[![Android](https://img.shields.io/badge/Android-7.0%2B-0F172A?style=flat-square&logo=android&logoColor=white)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.0)
+[![Release](https://img.shields.io/badge/Release-v1.0.1-E11D48?style=flat-square)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.1)
+[![Android](https://img.shields.io/badge/Android-7.0%2B-0F172A?style=flat-square&logo=android&logoColor=white)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.1)
 [![Flutter](https://img.shields.io/badge/Flutter-3.50.4-0A84FF?style=flat-square&logo=flutter&logoColor=white)](pubspec.yaml)
 [![SQLCipher](https://img.shields.io/badge/Storage-SQLCipher-334155?style=flat-square&logo=sqlite&logoColor=white)](lib/core/database)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
 <br />
 
-**[↓ Download Android APK (79.2 MiB)](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk)**
+**[↓ Download Android APK (79.9 MiB)](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk)**
 &nbsp;·&nbsp;
 [User Guide](docs/guide.md)
 &nbsp;·&nbsp;
@@ -64,7 +64,7 @@ Local-first · No account required · Encrypted on device · Bring your own AI &
   </tr>
 </table>
 
-> **Note**: Manual logging works completely offline with no account or API key. The new icon shown above is in the repo; the published `v1.0.0` APK still uses the previous icon.
+> **Note**: Manual logging works completely offline with no account or API key. `v1.0.1` ships with the new 3D coral-heart icon and shares the same release signature as `v1.0.0` for seamless updates.
 
 ---
 
@@ -72,21 +72,21 @@ Local-first · No account required · Encrypted on device · Bring your own AI &
 
 | Asset | Details |
 | --- | --- |
-| **[PulseLog-v1.0.0-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk)** | Universal APK for Android 7.0+ (ARMv7 / ARM64 / x86-64) |
-| [SHA-256 Checksum](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk.sha256) | Verify download integrity |
-| [All Releases](https://github.com/520jiyue/PulseLog/releases) · [v1.0.0 Source](https://github.com/520jiyue/PulseLog/tree/v1.0.0) | Release notes and source tree |
+| **[PulseLog-v1.0.1-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk)** | Universal APK for Android 7.0+ (ARMv7 / ARM64 / x86-64) |
+| [SHA-256 Checksum](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk.sha256) | Verify download integrity |
+| [All Releases](https://github.com/520jiyue/PulseLog/releases) · [v1.0.1 Source](https://github.com/520jiyue/PulseLog/tree/v1.0.1) | Release notes and source tree |
 
 <details>
 <summary><strong>Verify APK (PowerShell) &amp; Upgrade Note</strong></summary>
 
 ```powershell
-(Get-FileHash .\PulseLog-v1.0.0-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
+(Get-FileHash .\PulseLog-v1.0.1-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 
 Expected SHA-256:
 
 ```text
-22c0396295d3c8f27c84d045d87e5177034d63dc8ea9003dbc2553d17273ac2f
+580ae0f233ef97288d20a2d311a014674bdb3d3b8148b399caf1ab9ad31f9959
 ```
 
 > Release and debug builds use different signatures. Back up and verify an existing install before replacing it.
@@ -181,7 +181,7 @@ Open an [issue](https://github.com/520jiyue/PulseLog/issues) using synthetic sam
 
 <div align="center">
 
-**v1.0.0 · 2026-12-31** · Static analysis &amp; 85 automated tests passed · Record-keeping only, not medical advice
+**v1.0.1 · 2027-01-01** · Same release signature, new 3D icon &amp; redesigned README · Record-keeping only, not medical advice
 
 [MIT License](LICENSE) · [Issues](https://github.com/520jiyue/PulseLog/issues) · [Back to top ↑](#pulselog)
 
