@@ -18,6 +18,8 @@
 
 日期错位时请补充设备时区、是否跨午夜。同步异常时请说明是首次、手动还是回到前台触发。可以用「档案 → 手环与数据源 → 载入示例」构造截图。
 
+如使用开发版，复现问题后可在「档案 → 更新与反馈 → 导出诊断日志」预览 TXT。仅附上核对过的相关行，并注明问题发生时间和时区。日志以 UTC 记录，最新事件在前。HTTP 状态表示请求结果，不能单独证明业务操作成功。
+
 **提交前请检查隐私。** 公开反馈中请移除姓名、就诊资料、精确位置、设备标识和账号信息。不要附带原始日志、数据库、备份、轨迹文件、Cookie、验证码、API Key 或签名材料。
 
 ## 在本地运行
@@ -48,6 +50,13 @@ flutter run
 | 设备和文件导入 | [integrations](lib/features/integrations) · [sync](lib/core/sync) |
 | 设置、存储与恢复 | [settings_backup](lib/features/settings_backup) · [database](lib/core/database) · [vault](lib/core/vault) · [backup](lib/core/backup) |
 | 共享组件与样式 | [widgets](lib/core/widgets) · [theme](lib/core/theme) · [设计说明](DESIGN.md) |
+
+## 扩展手环与数据源
+
+- **新平台**　先实现 [WearableConnector](lib/features/integrations/wearable_connector.dart)，通过 [WearableSyncService](lib/features/integrations/wearable_sync_service.dart) 写入。不同账号独立维护来源和游标。各平台负责自己的授权、断开、同步频率和并发控制。未实现的预留项留在代码中。
+- **新入口**　在 [wearableSourcesProvider](lib/features/integrations/wearable_sources.dart) 注册稳定的来源标识、文案、主题色、指标、状态和操作。列表优先显示已连接来源，档案页自动汇总。新平台还需接入生命周期、清除数据和维护互斥逻辑。
+- **新指标**　为 WearableMetric 声明解析后的统计字段。默认取第一项作为总数，仅在各分项互斥时设置 totalKeys。区分缺失、零值与分期等子集。若支持单值补记，在 manual 中声明已支持的 VitalMetricKind，按指标代码去重。新数据类型还需检查单位、校验、存储、趋势、导入导出及备份恢复。
+- **验证**　参考 [界面与补记测试](test/features/integrations/wearable_ui_test.dart)，覆盖多个来源、指标换行、重复同步、断开后保留历史、手动记录独立和写入失败回滚。
 
 ## 提交前验证
 

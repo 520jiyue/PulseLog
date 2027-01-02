@@ -1,11 +1,16 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart'
+    show FilteringTextInputFormatter, LengthLimitingTextInputFormatter;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/pulse_ui.dart';
+import '../band_art.dart';
 import 'xiaomi_auth_client.dart';
+import 'xiaomi_session_store.dart';
 import 'xiaomi_sync_controller.dart';
 
 enum _LoginMode { password, passToken }
@@ -32,7 +37,6 @@ class _XiaomiLoginScreenState extends ConsumerState<XiaomiLoginScreen> {
 
   bool _obscurePass = true;
   bool _busy = false;
-  bool _showTokenGuide = false;
   int _resendCooldown = 0;
   Timer? _resendTimer;
   String? _error;
@@ -79,22 +83,17 @@ class _XiaomiLoginScreenState extends ConsumerState<XiaomiLoginScreen> {
       if (!mounted) return;
       setState(() => _busy = false);
       _startResendCooldown();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text('验证码已重新发送，请查收'),
-        ),
-      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = '重新发送失败：$e';
+        _error = '重新发送失败，请稍后重试';
       });
     }
   }
 
   Future<void> _submitPassword() async {
+    if (_busy) return;
     final user = _userCtrl.text.trim();
     final pass = _passCtrl.text;
     if (user.isEmpty || pass.isEmpty) {
@@ -109,12 +108,10 @@ class _XiaomiLoginScreenState extends ConsumerState<XiaomiLoginScreen> {
 
     final auth = ref.read(xiaomiAuthClientProvider);
     try {
-      final session = await auth.loginWithPassword(
-        username: user,
-        password: pass,
-      );
+      final session = await auth.loginWithPassword(username: user, password: pass);
       await _finishWithSession(session);
     } on XiaomiAuthException catch (e) {
+      if (!mounted) return;
       if (e.needs2fa && e.notificationUrl != null) {
         try {
           final ch = await auth.start2fa(
@@ -134,7 +131,7 @@ class _XiaomiLoginScreenState extends ConsumerState<XiaomiLoginScreen> {
           if (!mounted) return;
           setState(() {
             _busy = false;
-            _error = '发起二次验证失败：$e2';
+            _error = '发送验证码失败，请稍后重试';
           });
           return;
         }
@@ -144,23 +141,24 @@ class _XiaomiLoginScreenState extends ConsumerState<XiaomiLoginScreen> {
         _busy = false;
         _error = e.message;
         if (e.needsCaptcha) {
-          _mode = _LoginMode.passToken;
+          _error = '需要额外验证，请在小米运动健康完成验证后重试，或使用其他方式';
         }
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = '登录失败：$e';
+        _error = '登录失败，请稍后重试';
       });
     }
   }
 
   Future<void> _submit2fa() async {
+    if (_busy) return;
     final ch = _challenge;
     final code = _codeCtrl.text.trim();
-    if (ch == null || code.isEmpty) {
-      setState(() => _error = '请输入收到的验证码');
+    if (ch == null || code.length != 6) {
+      setState(() => _error = '请输入 6 位验证码');
       return;
     }
 
@@ -177,12 +175,13 @@ class _XiaomiLoginScreenState extends ConsumerState<XiaomiLoginScreen> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = e.toString();
+        _error = e is XiaomiAuthException ? e.message : '连接失败，请重试';
       });
     }
   }
 
   Future<void> _submitPassToken() async {
+    if (_busy) return;
     final passToken = _passTokenCtrl.text.trim();
     final cUserId = _cUserIdCtrl.text.trim();
     final userId = _userIdCtrl.text.trim();
@@ -208,408 +207,277 @@ class _XiaomiLoginScreenState extends ConsumerState<XiaomiLoginScreen> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = e.toString();
+        _error = e is XiaomiAuthException ? e.message : '连接失败，请重试';
       });
     }
   }
 
-  Future<void> _finishWithSession(dynamic session) async {
+  Future<void> _finishWithSession(XiaomiSession session) async {
+    if (!mounted) return;
     try {
-      final res = await ref
-          .read(xiaomiSyncControllerProvider.notifier)
-          .onSignedIn(session);
+      await ref.read(xiaomiSyncControllerProvider.notifier).onSignedIn(session);
+    } catch (_) {
       if (!mounted) return;
-      final msg = res == null
-          ? '已连接小米运动健康，后台将自动增量同步'
-          : '已连接并完成同步：新增 ${res.totalInserted} 条，跳过重复 ${res.totalSkipped} 条';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text(msg),
-        ),
-      );
-      Navigator.of(context).pop(true);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Text('已保存登录态，首次同步稍后重试：$e'),
-        ),
-      );
-      Navigator.of(context).pop(true);
+      // 只有会话实际保存成功后才返回来源页，首次同步失败在卡片上重试。
+      if (!ref.read(xiaomiSyncControllerProvider).connected) {
+        setState(() {
+          _busy = false;
+          _error = '未能保存连接，请重试';
+        });
+        return;
+      }
     }
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  void _switchMode() {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _error = null;
+      _obscurePass = true;
+      _mode = _mode == _LoginMode.password ? _LoginMode.passToken : _LoginMode.password;
+      _passCtrl.clear();
+      _passTokenCtrl.clear();
+      _userIdCtrl.clear();
+      _cUserIdCtrl.clear();
+    });
+  }
+
+  void _cancelCode() {
+    _resendTimer?.cancel();
+    setState(() {
+      _challenge = null;
+      _codeCtrl.clear();
+      _error = null;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final ink = PulseColors.inkOf(context);
     final muted = PulseColors.mutedOf(context);
-
+    final challenge = _challenge;
+    final advanced = _mode == _LoginMode.passToken;
+    final method = challenge?.method == 'Email' ? '邮箱' : '手机';
+    final title = challenge != null
+        ? '$method验证'
+        : advanced
+        ? '凭证登录'
+        : '小米账号';
+    final hint = challenge != null
+        ? '验证码已发送至 ${challenge.hint.isEmpty ? method : challenge.hint}'
+        : advanced
+        ? '仅使用自己的小米账号凭证'
+        : '使用绑定手环的小米 ID、手机号或邮箱';
+    final submit = challenge != null
+        ? _submit2fa
+        : advanced
+        ? _submitPassToken
+        : _submitPassword;
     return Scaffold(
-      appBar: AppBar(title: const Text('连接小米运动健康')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 36),
-        children: [
-          StaggeredReveal(
-            index: 0,
-            child: GradientHeroCard(
-              badgeIcon: Icons.watch_rounded,
-              badgeLabel: '国行直连 · 保留手环 NFC',
-              startColor: PulseColors.xiaomiHeroStart,
-              endColor: PulseColors.xiaomiHeroEnd,
-              headline: const Text(
-                '小米手环 8 NFC 无感同步',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 21,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-              subtitle: '直连官方云端，无第三方中转，保留公交卡与门禁',
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          if (_challenge == null) ...[
-            PillSegmentBar<_LoginMode>(
-              selected: _mode,
-              onSelected: (m) => setState(() {
-                _mode = m;
-                _error = null;
-              }),
-              items: const [
-                (_LoginMode.password, '账号密码登录'),
-                (_LoginMode.passToken, '粘贴 passToken'),
-              ],
-            ),
-            const SizedBox(height: 14),
-          ],
-
-          if (_challenge != null)
-            _build2faCard(ink, muted)
-          else if (_mode == _LoginMode.password)
-            _buildPasswordCard(ink, muted)
-          else
-            _buildPassTokenCard(ink, muted),
-
-          if (_error != null) ...[
-            const SizedBox(height: 12),
-            PulseNoticeBanner(
-              icon: Icons.error_outline_rounded,
-              tone: PulseNoticeTone.error,
-              message: _error!,
-            ),
-          ],
-
-          const SizedBox(height: 18),
-          const PulseNoticeBanner(
-            icon: Icons.shield_outlined,
-            tone: PulseNoticeTone.neutral,
-            title: '隐私与安全承诺',
-            message:
-                '• 密码仅在本次登录换票时使用，绝不保存到数据库、备份或日志。\n'
-                '• 仅将加密后的登录凭证保存在本机系统安全库，不经任何第三方服务器。\n'
-                '• 打开或切回应用时自动静默增量同步（间隔 ≥ 15 分钟），覆盖睡眠、心率、血氧、体重与运动记录。',
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPasswordCard(Color ink, Color muted) {
-    return BentoCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '小米账号登录',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: ink,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '使用绑定「小米运动健康」的小米 ID、手机号或邮箱',
-            style: TextStyle(fontSize: 12.5, color: muted),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _userCtrl,
-            keyboardType: TextInputType.emailAddress,
-            textInputAction: TextInputAction.next,
-            enabled: !_busy,
-            decoration: const InputDecoration(
-              labelText: '小米账号 / 手机号 / 邮箱',
-              prefixIcon: Icon(Icons.person_outline_rounded),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _passCtrl,
-            obscureText: _obscurePass,
-            textInputAction: TextInputAction.done,
-            enabled: !_busy,
-            onSubmitted: (_) => _submitPassword(),
-            decoration: InputDecoration(
-              labelText: '密码（绝不保存）',
-              prefixIcon: const Icon(Icons.lock_outline_rounded),
-              suffixIcon: IconButton(
-                icon: Icon(
-                  _obscurePass
-                      ? Icons.visibility_outlined
-                      : Icons.visibility_off_outlined,
-                ),
-                onPressed: () => setState(() => _obscurePass = !_obscurePass),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _busy ? null : _submitPassword,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: const StadiumBorder(),
-            ),
-            child: _busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
+      appBar: AppBar(title: const Text('连接小米运动健康', style: TextStyle(fontSize: 22))),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 2, 6, 16),
+              child: Row(
+                children: [
+                  const BandArt(color: Color(0xfff57832), size: 80),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '同步最近 14 天',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 19),
+                        ),
+                        const SizedBox(height: 5),
+                        Text('中国大陆 · 非官方接入', style: TextStyle(fontSize: 13, color: muted)),
+                      ],
                     ),
-                  )
-                : const Text(
-                    '登录并同步最近 14 天',
-                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _build2faCard(Color ink, Color muted) {
-    final ch = _challenge!;
-    final methodLabel = ch.method == 'Email' ? '邮箱' : '手机短信';
-    return BentoCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              const SolidIconBadge(
-                icon: Icons.verified_user_rounded,
-                startColor: PulseColors.water,
-                endColor: PulseColors.waterLight,
-                size: 36,
-                iconSize: 18,
-                radius: 11,
+                ],
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '需要$methodLabel二次验证',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: ink,
+            ),
+            BentoCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text(hint, style: TextStyle(fontSize: 13, color: muted)),
+                  const SizedBox(height: 20),
+                  if (challenge != null) ...[
+                    TextField(
+                      controller: _codeCtrl,
+                      enabled: !_busy,
+                      autofocus: true,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.done,
+                      autofillHints: const [AutofillHints.oneTimeCode],
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(6),
+                      ],
+                      onChanged: _clearError,
+                      onSubmitted: (_) => _submit2fa(),
+                      decoration: const InputDecoration(
+                        labelText: '6 位验证码',
+                        prefixIcon: Icon(Icons.pin_outlined),
                       ),
                     ),
-                    Text(
-                      ch.hint.isNotEmpty
-                          ? '验证码已发送至 ${ch.hint}'
-                          : '请查收小米账号$methodLabel验证码',
-                      style: TextStyle(fontSize: 12.5, color: muted),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _busy || _resendCooldown > 0 ? null : _resend2fa,
+                        child: Text(_resendCooldown > 0 ? '${_resendCooldown}s 后可重发' : '重新发送验证码'),
+                      ),
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _codeCtrl,
-            keyboardType: TextInputType.number,
-            textInputAction: TextInputAction.done,
-            enabled: !_busy,
-            onSubmitted: (_) => _submit2fa(),
-            decoration: const InputDecoration(
-              labelText: '6 位验证码',
-              prefixIcon: Icon(Icons.pin_outlined),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: (_busy || _resendCooldown > 0) ? null : _resend2fa,
-              child: Text(
-                _resendCooldown > 0
-                    ? '${_resendCooldown}s 后可重发'
-                    : '重新发送验证码',
-              ),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _busy
-                      ? null
-                      : () => setState(() {
-                            _challenge = null;
-                            _codeCtrl.clear();
-                            _error = null;
-                          }),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const Text('返回'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: FilledButton(
-                  onPressed: _busy ? null : _submit2fa,
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: _busy
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
+                  ] else if (!advanced) ...[
+                    TextField(
+                      controller: _userCtrl,
+                      enabled: !_busy,
+                      keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.next,
+                      autocorrect: false,
+                      onChanged: _clearError,
+                      decoration: const InputDecoration(
+                        labelText: '账号',
+                        prefixIcon: Icon(Icons.person_outline_rounded),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _passCtrl,
+                      enabled: !_busy,
+                      obscureText: _obscurePass,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      textInputAction: TextInputAction.done,
+                      onChanged: _clearError,
+                      onSubmitted: (_) => _submitPassword(),
+                      decoration: InputDecoration(
+                        labelText: '密码',
+                        prefixIcon: const Icon(Icons.lock_outline_rounded),
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePass ? '显示密码' : '隐藏密码',
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() => _obscurePass = !_obscurePass),
+                          icon: Icon(
+                            _obscurePass
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
                           ),
-                        )
-                      : const Text(
-                          '验证并开始同步',
-                          style: TextStyle(fontWeight: FontWeight.w700),
                         ),
-                ),
+                      ),
+                    ),
+                  ] else ...[
+                    for (final (controller, label, icon) in [
+                      (_passTokenCtrl, 'passToken', Icons.key_rounded),
+                      (_cUserIdCtrl, 'cUserId', Icons.badge_outlined),
+                      (_userIdCtrl, 'userId（可选）', Icons.tag_rounded),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: TextField(
+                          controller: controller,
+                          enabled: !_busy,
+                          obscureText: true,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          onChanged: _clearError,
+                          textInputAction: controller == _userIdCtrl
+                              ? TextInputAction.done
+                              : TextInputAction.next,
+                          onSubmitted: controller == _userIdCtrl ? (_) => _submitPassToken() : null,
+                          decoration: InputDecoration(labelText: label, prefixIcon: Icon(icon)),
+                        ),
+                      ),
+                    Text('凭证具有登录权限，请勿发给他人。', style: TextStyle(fontSize: 12, color: muted)),
+                  ],
+                  AnimatedSize(
+                    duration: PulseMotion.durationOf(context, PulseMotion.fast),
+                    child: _error == null
+                        ? const SizedBox.shrink()
+                        : Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                _error!,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                  const SizedBox(height: 18),
+                  FilledButton(
+                    onPressed: _busy ? null : submit,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      backgroundColor: const Color(0xffbc460b),
+                      foregroundColor: Colors.white,
+                    ),
+                    child: _busy
+                        ? const SizedBox.square(
+                            dimension: 19,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            challenge != null
+                                ? '验证并同步'
+                                : advanced
+                                ? '连接并同步'
+                                : '登录并同步',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : challenge != null
+                        ? _cancelCode
+                        : _switchMode,
+                    child: Text(
+                      challenge != null || advanced ? '返回账号登录' : '使用其他方式',
+                      style: TextStyle(color: muted, fontSize: 13),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        ],
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.shield_outlined, size: 16, color: muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '密码仅用于本次登录。连接后从小米云端同步，先在小米运动健康里同步手环。',
+                      style: TextStyle(fontSize: 12, height: 1.55, color: muted),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildPassTokenCard(Color ink, Color muted) {
-    return BentoCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '高级：passToken 直连登录',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: ink,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '若密码登录触发图形验证，可在电脑浏览器登录小米账号后复制 Cookie 凭证连接。',
-            style: TextStyle(fontSize: 12.5, height: 1.4, color: muted),
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                minimumSize: const Size(48, 40),
-              ),
-              onPressed: () =>
-                  setState(() => _showTokenGuide = !_showTokenGuide),
-              icon: Icon(
-                _showTokenGuide
-                    ? Icons.expand_less_rounded
-                    : Icons.help_outline_rounded,
-                size: 16,
-              ),
-              label: const Text('怎么获取？', style: TextStyle(fontSize: 12.5)),
-            ),
-          ),
-          if (_showTokenGuide) ...[
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: PulseColors.sunkenOf(context),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                '1. 在电脑浏览器打开并登录 account.xiaomi.com\n'
-                '2. 按 F12 打开开发者工具，切到「应用 / Application」→「Cookie」\n'
-                '3. 在列表中分别复制 passToken、cUserId 与 userId 粘贴到下方即可',
-                style: TextStyle(fontSize: 12, height: 1.5, color: muted),
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
-          const SizedBox(height: 6),
-          TextField(
-            controller: _passTokenCtrl,
-            enabled: !_busy,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              labelText: 'passToken',
-              prefixIcon: Icon(Icons.key_rounded),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _cUserIdCtrl,
-            enabled: !_busy,
-            decoration: const InputDecoration(
-              labelText: 'cUserId',
-              prefixIcon: Icon(Icons.badge_outlined),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _userIdCtrl,
-            enabled: !_busy,
-            decoration: const InputDecoration(
-              labelText: 'userId（可选）',
-              prefixIcon: Icon(Icons.tag_rounded),
-            ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: _busy ? null : _submitPassToken,
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: const StadiumBorder(),
-            ),
-            child: _busy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Text(
-                    '使用 passToken 连接并同步',
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-          ),
-        ],
-      ),
-    );
+  void _clearError(String _) {
+    if (_error != null) setState(() => _error = null);
   }
 }

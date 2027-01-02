@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../diagnostics/diagnostic_log.dart';
 import 'key_store.dart';
 
 /// 恢复异常退出后，仅清理应用专属目录下的暂存文件夹，跳过链接。
@@ -22,6 +23,7 @@ Future<void> wipeAllLocalData({
   List<String> dbBaseNames = const ['pulselog'],
 }) async {
   await cleanRestoreStaging(appDataDir);
+  await DiagnosticLog.instance.clear(detach: true);
   // 1. 删除附件保险库。
   final vaultDir = Directory('${appDataDir.path}${Platform.pathSeparator}vault');
   if (await vaultDir.exists()) {

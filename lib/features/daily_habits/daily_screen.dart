@@ -8,8 +8,11 @@ import '../../core/database/app_database.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/pulse_ui.dart';
-import '../agent/ui/agent_sheet.dart';
+import '../agent/services/agent_controller.dart';
+import '../agent/services/photo_recognition.dart';
+import '../agent/ui/record_photo.dart';
 import '../workouts_sleep/sleep_workout_models.dart';
+import '../workouts_sleep/workout_editor.dart';
 import 'sleep_panel.dart';
 import 'daily_habits_repository.dart';
 import 'habit_summaries.dart';
@@ -169,7 +172,7 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
     }
   }
 
-  Future<void> _showAddMealSheet() async {
+  Future<void> _showAddMealSheet({bool openCamera = false}) async {
     final repo = ref.read(dailyHabitsRepositoryProvider);
     final profileId = ref.read(activeProfileIdProvider);
     if (repo == null || profileId == null) return;
@@ -180,6 +183,8 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
     var mealType = hour < 10
         ? MealType.breakfast
         : (hour < 15 ? MealType.lunch : (hour < 21 ? MealType.dinner : MealType.snack));
+    RecordImage? photo;
+    bool estimated = false;
     final summaryCtrl = TextEditingController();
     final calCtrl = TextEditingController();
     final nutrients = [
@@ -203,6 +208,40 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
             children: [
               const Text('记一餐', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
               const SizedBox(height: 16),
+              RecordPhotoBar(
+                openCamera: openCamera,
+                onApply: (selection) {
+                  final result = selection.result;
+                  setSheetState(() {
+                    summaryCtrl.text = result.title;
+                    calCtrl.text = photoNumber(result.calories);
+                    nutrients[0].$2.text = photoNumber(result.protein);
+                    nutrients[1].$2.text = photoNumber(result.carbs);
+                    nutrients[2].$2.text = photoNumber(result.fat);
+                    photo = selection.mealImage;
+                    estimated = true;
+                    error = null;
+                  });
+                },
+              ),
+              if (estimated)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        photo == null ? 'AI 估算 · 请核对份量' : 'AI 估算 · 照片将加密保存',
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                    ),
+                    if (photo != null)
+                      IconButton(
+                        tooltip: '不保存照片',
+                        onPressed: () => setSheetState(() => photo = null),
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 12),
               PillSegmentBar<MealType>(
                 items: [
                   for (final t in MealType.values)
@@ -271,10 +310,25 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
                     return;
                   }
 
-                  await _saveEntry(
-                    ctx,
-                    () => repo.recordMeal(
+                  await _saveEntry(ctx, () async {
+                    final image = photo;
+                    String? blobId;
+                    if (image != null) {
+                      final boot = ref.read(appBootstrapProvider).requireValue;
+                      final config = await ref.read(aiConfigFutureProvider.future);
+                      if (!mounted || !ctx.mounted || ref.read(maintenanceProvider)) return null;
+                      if (config.saveMealPhotos) {
+                        blobId = await AgentController.storeEncryptedMealPhoto(
+                          db: boot.database,
+                          vault: boot.vault,
+                          bytes: image.bytes,
+                          mime: image.mime,
+                        );
+                      }
+                    }
+                    return repo.recordMeal(
                       profileId: profileId,
+                      photoBlobId: blobId,
                       mealType: mealType,
                       recordedAt: time,
                       summary: summaryCtrl.text,
@@ -282,8 +336,8 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
                       proteinG: amount(nutrients[0].$2),
                       carbsG: amount(nutrients[1].$2),
                       fatG: amount(nutrients[2].$2),
-                    ),
-                  );
+                    );
+                  });
                 },
                 child: const Text('保存饮食'),
               ),
@@ -418,93 +472,7 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
     );
   }
 
-  Future<void> _showAddWorkoutSheet() async {
-    final repo = ref.read(sleepWorkoutRepositoryProvider);
-    final profileId = ref.read(activeProfileIdProvider);
-    final sourceId = ref.read(manualSourceIdProvider);
-    if (repo == null || profileId == null || sourceId == null) return;
-
-    var activity = WorkoutActivityType.running;
-    final minCtrl = TextEditingController(text: '30');
-    final distCtrl = TextEditingController();
-    final calCtrl = TextEditingController();
-
-    await showPulseSheet<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('记录运动', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 16),
-              PillFilterStrip<WorkoutActivityType>(
-                items: [for (final a in WorkoutActivityType.values.take(6)) (a, a.label)],
-                selected: activity,
-                onSelected: (v) => setSheetState(() => activity = v),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: minCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: '时长（分钟）*'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: distCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: const InputDecoration(labelText: '距离 (km)'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: calCtrl,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: '消耗 (kcal)'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: PulseColors.workout),
-                onPressed: () async {
-                  final mins = int.tryParse(minCtrl.text.trim()) ?? 0;
-                  if (mins <= 0) return;
-
-                  final start = widget.recordDay == null
-                      ? DateTime.now().subtract(Duration(minutes: mins))
-                      : await pickRecordTime(ctx, widget.recordDay, '运动开始时间');
-                  if (start == null || !ctx.mounted) return;
-                  final distKm = double.tryParse(distCtrl.text.trim());
-                  await _saveEntry(
-                    ctx,
-                    () => repo.recordWorkout(
-                      profileId: profileId,
-                      sourceId: sourceId,
-                      activityType: activity,
-                      startAt: start.toUtc(),
-                      tzOffsetMinutes: start.timeZoneOffset.inMinutes,
-                      durationSeconds: mins * 60,
-                      distanceMeters: distKm == null ? null : distKm * 1000,
-                      caloriesKcal: double.tryParse(calCtrl.text.trim()),
-                    ),
-                  );
-                },
-                child: const Text('保存运动'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Future<void> _showAddWorkoutSheet() => showWorkoutEditor(context, day: widget.recordDay);
 
   @override
   Widget build(BuildContext context) {
@@ -598,6 +566,7 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
               ),
               child: ListView(
                 key: PageStorageKey('daily_tab_$_tab'),
+                scrollCacheExtent: const ScrollCacheExtent.pixels(56),
                 padding: const EdgeInsets.fromLTRB(18, 4, 18, 120),
                 children: [
                   if (_tab == 0) ...[
@@ -623,8 +592,7 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
                     NutritionOverview(
                       day: selected,
                       meals: todayMeals.meals,
-                      onCamera: () =>
-                          showAgentSheet(context, initialAction: AgentLaunchAction.cameraMeal),
+                      onCamera: () => _showAddMealSheet(openCamera: true),
                     ),
                     const SizedBox(height: 22),
                     if (mealLogs.isNotEmpty)
@@ -701,6 +669,29 @@ class DailyScreenState extends ConsumerState<DailyScreen> {
                           for (final WorkoutRecord w in workouts.take(_workoutLimit))
                             RecordListTile(
                               dismissKey: ValueKey('workout_${w.id}'),
+                              onTap: () => showWorkoutDetails(context, ref, w),
+                              trailing: w.avgHr == null && w.maxHr == null
+                                  ? const Icon(Icons.chevron_right_rounded, size: 16)
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.favorite_rounded,
+                                          size: 13,
+                                          color: PulseColors.vitals,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          w.avgHr != null
+                                              ? '均 ${w.avgHr!.round()}'
+                                              : '峰 ${w.maxHr!.round()}',
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                               leading: SolidIconBadge(
                                 icon: WorkoutActivityType.fromCode(w.activityType).icon,
                                 startColor: PulseColors.workout,

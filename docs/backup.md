@@ -7,23 +7,23 @@
 
 ## 首次安装 Android 版
 
-1. 打开 [v1.0.0 发布页](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.0)，在 Assets 中下载 [PulseLog-v1.0.0-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk)。Source code 压缩包供开发使用。
+1. 打开 [v1.0.2 发布页](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.2)，在 Assets 中下载 [PulseLog-v1.0.2-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.2/PulseLog-v1.0.2-android.apk)。Source code 压缩包供开发使用。
 2. 使用 Android 7.0 或更高版本打开 APK，按系统提示完成安装。通用包包含 ARMv7、ARM64 和 x86-64 三种架构。
 3. 打开应用，点助手左下角四格按钮进入「今日」。[跟着截图完成第一次记录](guide.md#从助手进入今日)。
 
 <details>
 <summary>如何在 Windows 上核对安装包的 SHA-256？</summary>
 
-同时下载 [同名校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.0/PulseLog-v1.0.0-android.apk.sha256)，在下载目录打开 PowerShell，运行以下命令。
+同时下载 [同名校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.2/PulseLog-v1.0.2-android.apk.sha256)，在下载目录打开 PowerShell，运行以下命令。
 
 ```powershell
-(Get-FileHash .\PulseLog-v1.0.0-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
+(Get-FileHash .\PulseLog-v1.0.2-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 
-v1.0.0 的结果应与下方 64 个字符一致。如果不一致，请停止安装，重新从发布页下载并校验。
+v1.0.2 的结果应与下方 64 个字符一致。如果不一致，请停止安装，重新从发布页下载并校验。
 
 ```text
-22c0396295d3c8f27c84d045d87e5177034d63dc8ea9003dbc2553d17273ac2f
+11b0814c1aa55a8a0c21a26a1b4d2fa5d16fb5da72cfbeee82eaf171073532b1
 ```
 
 </details>
@@ -73,6 +73,6 @@ JSON 和 CSV 不能通过「恢复加密备份」还原档案。[CSV 导入](con
 
 **切到后台再回来为什么要解锁？**　打开「应用锁」后，在后台停留 15 秒再返回会要求解锁。可在「档案 → 备份与安全」查看设置。
 
-**想去掉演示数据，点哪个按钮？**　进入「档案 → 手环与数据源 → 清除示例」。请避开「备份与安全」底部的「彻底清除本机数据」，它会影响个人档案。
+**想去掉演示数据，点哪个按钮？**　进入「档案 → 手环与数据源 → 演示数据 → 清除示例」。请避开「备份与安全」底部的「彻底清除本机数据」，它会影响个人档案。
 
 **恢复失败怎么办？**　保留原设备和原文件，确认使用的是完整的 `.pulselog` 文件及导出时的口令。仍然失败时，[提交脱敏后的复现步骤](../CONTRIBUTING.md#反馈问题)，请勿附上备份或口令。

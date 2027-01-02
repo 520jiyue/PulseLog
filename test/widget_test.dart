@@ -103,6 +103,11 @@ void main() {
     final dock = find.byType(SplitMorphBottomDock);
     final input = find.descendant(of: dock, matching: find.byType(TextField));
     final composer = tester.widget<TextField>(input).controller!;
+    for (final topic in ['营养搭配', '运动训练', '康复指导', '健康管理']) {
+      await tester.tap(find.text(topic));
+      await settle();
+      expect(composer.text, isEmpty);
+    }
     const example = '我刚喝了 350 ml 温水';
     await tester.ensureVisible(find.text(example));
     await tester.tap(find.text(example));
@@ -156,6 +161,20 @@ void main() {
     await settle(400);
     await tester.tap(find.descendant(of: dock, matching: find.text('今日')));
     await settle(400);
+    // 根页面由系统处理，分区先退到上个分区，再回助手。
+    await tester.tap(find.descendant(of: dock, matching: find.text('生活')));
+    await settle(550);
+    await tester.binding.handlePopRoute();
+    await settle(550);
+    expect(tester.widget<SplitMorphBottomDock>(dock).isHomeMode, isFalse);
+    expect(tester.widget<SplitMorphBottomDock>(dock).selectedTabIndex, 0);
+    expect(find.byType(TimelineScreen), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await settle(550);
+    expect(tester.widget<SplitMorphBottomDock>(dock).isHomeMode, isTrue);
+    expect(ModalRoute.of(tester.element(dock))!.popDisposition, RoutePopDisposition.bubble);
+    await tester.tap(find.descendant(of: dock, matching: find.byIcon(Icons.grid_view_rounded)));
+    await settle(550);
     final timeline = find.byType(TimelineScreen);
     expect(find.descendant(of: timeline, matching: find.text('距目标还差 2000 ml')), findsOneWidget);
 

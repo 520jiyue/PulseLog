@@ -10,15 +10,15 @@
 
 <br />
 
-[![Release](https://img.shields.io/badge/Release-v1.0.1-E11D48?style=flat-square)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.1)
-[![Android](https://img.shields.io/badge/Android-7.0%2B-0F172A?style=flat-square&logo=android&logoColor=white)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.1)
+[![Release](https://img.shields.io/badge/Release-v1.0.2-E11D48?style=flat-square)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.2)
+[![Android](https://img.shields.io/badge/Android-7.0%2B-0F172A?style=flat-square&logo=android&logoColor=white)](https://github.com/520jiyue/PulseLog/releases/tag/v1.0.2)
 [![Flutter](https://img.shields.io/badge/Flutter-3.50.4-0A84FF?style=flat-square&logo=flutter&logoColor=white)](pubspec.yaml)
 [![SQLCipher](https://img.shields.io/badge/Storage-SQLCipher-334155?style=flat-square&logo=sqlite&logoColor=white)](lib/core/database)
 [![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)](LICENSE)
 
 <br />
 
-**[↓ 下载 Android 安装包 (79.9 MiB)](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk)**
+**[↓ 下载 Android 安装包 (80.1 MiB)](https://github.com/520jiyue/PulseLog/releases/download/v1.0.2/PulseLog-v1.0.2-android.apk)**
 &nbsp;·&nbsp;
 [使用手册](docs/guide.md)
 &nbsp;·&nbsp;
@@ -33,7 +33,7 @@
 <br />
 
 <p align="center">
-  <img src="docs/images/assistant.png" width="23%" alt="AI 助手" />
+  <img src="docs/images/agent-topics.png" width="23%" alt="AI 助手" />
   <img src="docs/images/today.png" width="23%" alt="今日总览" />
   <img src="docs/images/vitals.png" width="23%" alt="体征趋势" />
   <img src="docs/images/archive.png" width="23%" alt="健康档案" />
@@ -64,7 +64,7 @@
   </tr>
 </table>
 
-> **提示**：日常记录与病历可完全离线使用，无需配置 AI 或登录账号。`v1.0.1` 已内置新版 3D 珊瑚红心形桌面图标，与 `v1.0.0` 同签名可无缝覆盖更新。
+> **提示**：日常记录与病历可完全离线使用，无需配置 AI 或登录账号。`v1.0.2` 支持从 `v1.0.1` 覆盖更新。新功能包括[手环补记](docs/connections.md#手动补记手环读数)、[自选模型](docs/connections.md#配置一次模型)和[更新与反馈](docs/guide.md#更新与反馈)。
 
 ---
 
@@ -72,21 +72,21 @@
 
 | 资源 | 说明 |
 | --- | --- |
-| **[PulseLog-v1.0.1-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk)** | Android 7.0+ 通用包（ARMv7 / ARM64 / x86-64） |
-| [SHA-256 校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.1/PulseLog-v1.0.1-android.apk.sha256) | 核对安装包完整性 |
-| [所有版本](https://github.com/520jiyue/PulseLog/releases) · [v1.0.1 源码](https://github.com/520jiyue/PulseLog/tree/v1.0.1) | 历史版本、说明与源码 |
+| **[PulseLog-v1.0.2-android.apk](https://github.com/520jiyue/PulseLog/releases/download/v1.0.2/PulseLog-v1.0.2-android.apk)** | Android 7.0+ 通用包（ARMv7 / ARM64 / x86-64） |
+| [SHA-256 校验文件](https://github.com/520jiyue/PulseLog/releases/download/v1.0.2/PulseLog-v1.0.2-android.apk.sha256) | 核对安装包完整性 |
+| [所有版本](https://github.com/520jiyue/PulseLog/releases) · [v1.0.2 源码](https://github.com/520jiyue/PulseLog/tree/v1.0.2) | 历史版本、说明与源码 |
 
 <details>
 <summary><strong>校验 APK（Windows PowerShell） &amp; 迁移提示</strong></summary>
 
 ```powershell
-(Get-FileHash .\PulseLog-v1.0.1-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
+(Get-FileHash .\PulseLog-v1.0.2-android.apk -Algorithm SHA256).Hash.ToLowerInvariant()
 ```
 
 预期值：
 
 ```text
-580ae0f233ef97288d20a2d311a014674bdb3d3b8148b399caf1ab9ad31f9959
+11b0814c1aa55a8a0c21a26a1b4d2fa5d16fb5da72cfbeee82eaf171073532b1
 ```
 
 > 正式版与调试版签名不同，覆盖安装可能冲突。如旧版中有真实数据，请先[导出并验证加密备份](docs/backup.md#从测试版迁移或换手机)。
@@ -166,12 +166,14 @@ flutter build apk --release --target-platform android-arm,android-arm64,android-
 <details>
 <summary><strong>数据会上传到第三方服务器吗？</strong></summary>
 
-不会。PulseLog 没有自建云端中转：手动记录仅留在本机；AI 请求直连你自己填写的模型接口（可关闭近 7 天摘要）；小米同步直连小米官方服务，可随时断开。
+手动记录保存在本机。使用 AI 时，提问、所选照片和启用的摘要会发往你配置的模型服务。小米同步直连小米服务，可随时断开。检查更新会访问 GitHub，诊断日志由你手动保存与分享。
 
 </details>
 
 <details>
 <summary><strong>为什么无法截图？如何反馈问题？</strong></summary>
+
+在「档案 → 更新与反馈」中，可检查正式版、预览并保存诊断日志。[查看操作步骤](docs/guide.md#更新与反馈)
 
 Android 正式版默认开启防截屏与后台遮盖。提交 [Issue](https://github.com/520jiyue/PulseLog/issues) 时请尽量使用示例数据复现，切勿附带真实病历、备份、密钥或账号凭证。
 
@@ -181,7 +183,7 @@ Android 正式版默认开启防截屏与后台遮盖。提交 [Issue](https://g
 
 <div align="center">
 
-**v1.0.1 · 2027-01-01** · 沿用正式签名并更新 3D 图标与新版项目首页 · 仅作个人记录整理，不提供医疗诊断或处方
+**v1.0.2 · 2027-01-03** · 手环补记、助手输入与更新反馈 · 仅作个人记录整理，不提供医疗诊断或处方
 
 [MIT License](LICENSE) · [反馈问题](https://github.com/520jiyue/PulseLog/issues) · [回到顶部 ↑](#pulselog)
 

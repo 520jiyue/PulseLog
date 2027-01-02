@@ -194,6 +194,9 @@ void main() {
         child: MaterialApp(theme: AppTheme.build(Brightness.light), home: const TimelineScreen()),
       ),
     );
+    // The date and hydration controls are usable before the history is laid out.
+    expect(find.text('+200'), findsOneWidget);
+    expect(find.text('今日记录'), findsNothing);
     await t.pumpAndSettle();
     await t.ensureVisible(find.text('今日记录'));
     await t.pumpAndSettle();

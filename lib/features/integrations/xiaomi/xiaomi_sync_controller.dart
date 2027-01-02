@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/diagnostics/diagnostic_log.dart';
 import '../../../core/providers/app_providers.dart';
 import '../wearable_sync_service.dart';
 import 'xiaomi_auth_client.dart';
@@ -68,7 +69,7 @@ final xiaomiSyncControllerProvider = NotifierProvider<XiaomiSyncController, Xiao
 );
 
 /// 负责小米运动健康（国行直连）的会话管理、手动同步与静默自动增量同步。
-/// 自动同步节流周期 ≥ 15 分钟，失败静默吞掉，绝不弹出打扰用户的报错框。
+/// 冷启动直接同步，回到前台时节流 15 分钟，失败静默吞掉，绝不弹出打扰用户的报错框。
 class XiaomiSyncController extends Notifier<XiaomiSyncState> {
   static const int autoSyncMinIntervalMs = 15 * 60 * 1000;
   bool _loadingFutureStarted = false;
@@ -134,6 +135,8 @@ class XiaomiSyncController extends Notifier<XiaomiSyncState> {
       lastSyncMs: state.lastSyncMs,
     );
 
+    final elapsed = Stopwatch()..start();
+    DiagnosticLog.instance.record(Operation.xiaomi, Outcome.start);
     try {
       final now = DateTime.now().toUtc();
       final res = await svc.syncConnector(
@@ -154,8 +157,19 @@ class XiaomiSyncController extends Notifier<XiaomiSyncState> {
         lastResult: res,
         clearError: true,
       );
+      DiagnosticLog.instance.record(
+        Operation.xiaomi,
+        res.partial ? Outcome.partial : Outcome.ok,
+        ms: elapsed.elapsedMilliseconds,
+      );
       return res;
     } catch (e) {
+      DiagnosticLog.instance.record(
+        Operation.xiaomi,
+        Outcome.failed,
+        error: e,
+        ms: elapsed.elapsedMilliseconds,
+      );
       if (!ref.mounted) return null;
       state = state.copyWith(syncing: false, lastError: silent ? '自动同步未完成' : e.toString());
       if (!silent) rethrow;
@@ -163,8 +177,8 @@ class XiaomiSyncController extends Notifier<XiaomiSyncState> {
     }
   }
 
-  /// App 启动或回到前台时触发；未连接、正在同步或距上次同步不足 15 分钟时静默跳过。
-  Future<void> maybeAutoSync() async {
+  /// 冷启动绕过时间间隔，保留会话、维护状态和同步互斥检查。
+  Future<void> maybeAutoSync({bool coldStart = false}) async {
     if (state.syncing || ref.read(maintenanceProvider)) return;
     final store = ref.read(xiaomiSessionStoreProvider);
     final session = await store.load();
@@ -172,7 +186,7 @@ class XiaomiSyncController extends Notifier<XiaomiSyncState> {
 
     final lastMs = await store.getLastAutoSyncMs();
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    if (nowMs - lastMs < autoSyncMinIntervalMs) {
+    if (!coldStart && nowMs - lastMs < autoSyncMinIntervalMs) {
       if (!ref.mounted) return;
       state = state.copyWith(loaded: true, session: session, lastSyncMs: lastMs);
       return;

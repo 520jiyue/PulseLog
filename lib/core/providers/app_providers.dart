@@ -15,6 +15,7 @@ import '../../features/vitals/vital_models.dart';
 import '../../features/vitals/vitals_repository.dart';
 import '../../features/workouts_sleep/sleep_workout_repository.dart';
 import '../../seed/demo_data_loader.dart';
+import '../diagnostics/diagnostic_log.dart';
 import '../database/app_database.dart';
 import '../database/repositories/profile_repository.dart';
 import '../security/app_lock_service.dart';
@@ -69,53 +70,62 @@ final appLockControllerProvider = Provider<AppLockController>((ref) {
 final appBootstrapProvider = FutureProvider<AppBootstrap>((ref) async {
   final keyStore = ref.watch(keyStoreProvider);
   final appDataDir = await getApplicationDocumentsDirectory();
-  await cleanRestoreStaging(appDataDir);
+  final log = DiagnosticLog.instance;
+  await log.attach(appDataDir);
+  log.record(Operation.archive, Outcome.start);
+  try {
+    await cleanRestoreStaging(appDataDir);
 
-  final vaultKey = await getOrCreate256BitKey(keyStore, SecurityKeys.vaultKey);
-  final cipher = AttachmentCipher(vaultKey);
-  final vault = AttachmentVault(Directory(p.join(appDataDir.path, 'vault')), cipher: cipher);
-  await vault.ensureInitialized();
+    final vaultKey = await getOrCreate256BitKey(keyStore, SecurityKeys.vaultKey);
+    final cipher = AttachmentCipher(vaultKey);
+    final vault = AttachmentVault(Directory(p.join(appDataDir.path, 'vault')), cipher: cipher);
+    await vault.ensureInitialized();
 
-  final dbFile = File(p.join(appDataDir.path, 'pulselog.sqlite'));
-  final dbKey = await getOrCreate256BitKey(keyStore, SecurityKeys.dbKey);
-  // Existing unencrypted test installations are copied and checked before replacement.
-  if (await dbFile.exists() && await dbFile.length() >= 16) {
-    final header = await dbFile.open();
-    final plain = await header.read(16).whenComplete(header.close);
-    if (String.fromCharCodes(plain) == 'SQLite format 3\u0000') {
-      final tmp = File('${dbFile.path}.upgrading');
-      if (await tmp.exists()) await tmp.delete();
-      final old = AppDatabase(NativeDatabase(dbFile));
-      try {
-        await old.exportCipher(tmp, dbKey);
-      } finally {
-        await old.close();
+    final dbFile = File(p.join(appDataDir.path, 'pulselog.sqlite'));
+    final dbKey = await getOrCreate256BitKey(keyStore, SecurityKeys.dbKey);
+    // Existing unencrypted test installations are copied and checked before replacement.
+    if (await dbFile.exists() && await dbFile.length() >= 16) {
+      final header = await dbFile.open();
+      final plain = await header.read(16).whenComplete(header.close);
+      if (String.fromCharCodes(plain) == 'SQLite format 3\u0000') {
+        final tmp = File('${dbFile.path}.upgrading');
+        if (await tmp.exists()) await tmp.delete();
+        final old = AppDatabase(NativeDatabase(dbFile));
+        try {
+          await old.exportCipher(tmp, dbKey);
+        } finally {
+          await old.close();
+        }
+        final check = AppDatabase.encrypted(tmp, dbKey);
+        try {
+          final result = await check.customSelect('PRAGMA integrity_check').getSingle();
+          if (result.data.values.first != 'ok') throw StateError('加密数据校验失败');
+        } finally {
+          await check.close();
+        }
+        await tmp.rename(dbFile.path);
       }
-      final check = AppDatabase.encrypted(tmp, dbKey);
-      try {
-        final result = await check.customSelect('PRAGMA integrity_check').getSingle();
-        if (result.data.values.first != 'ok') throw StateError('加密数据校验失败');
-      } finally {
-        await check.close();
-      }
-      await tmp.rename(dbFile.path);
     }
+    final db = AppDatabase.encrypted(dbFile, dbKey);
+    ref.onDispose(db.close);
+
+    final defaults = await ProfileRepository(db).ensureDefaults();
+
+    log.record(Operation.archive, Outcome.ok);
+    return AppBootstrap(
+      database: db,
+      vault: vault,
+      keyStore: keyStore,
+      appDataDir: appDataDir,
+      profileId: defaults.profileId,
+      manualSourceId: defaults.manualSourceId,
+      vaultEncrypted: true,
+      dbFile: dbFile,
+    );
+  } catch (e) {
+    log.record(Operation.archive, Outcome.failed, error: e);
+    rethrow;
   }
-  final db = AppDatabase.encrypted(dbFile, dbKey);
-  ref.onDispose(db.close);
-
-  final defaults = await ProfileRepository(db).ensureDefaults();
-
-  return AppBootstrap(
-    database: db,
-    vault: vault,
-    keyStore: keyStore,
-    appDataDir: appDataDir,
-    profileId: defaults.profileId,
-    manualSourceId: defaults.manualSourceId,
-    vaultEncrypted: true,
-    dbFile: dbFile,
-  );
 });
 
 final visitRepositoryProvider = Provider<MedicalVisitRepository?>((ref) {

@@ -47,6 +47,7 @@ class AgentDraftExecutor {
           recordedAt: now,
         );
       case WorkoutDraftAction():
+        if (action.error != null) throw ArgumentError(action.error);
         final durationSec = action.durationMinutes * 60;
         await sleepWorkoutRepo.recordWorkout(
           profileId: profileId,
@@ -56,6 +57,8 @@ class AgentDraftExecutor {
           tzOffsetMinutes: now.timeZoneOffset.inMinutes,
           durationSeconds: durationSec,
           distanceMeters: action.distanceMeters,
+          avgHr: action.avgHr,
+          maxHr: action.maxHr,
           caloriesKcal: action.caloriesKcal,
           note: action.note.isEmpty ? 'AI 助手记录' : action.note,
         );

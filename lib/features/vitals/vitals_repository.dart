@@ -83,6 +83,38 @@ class VitalsRepository {
     });
   }
 
+  /// 一次补记共享时间和手动来源。外层事务同时保护读数和对应的 outbox。
+  Future<void> recordManualReadings({
+    required String profileId,
+    required String manualSourceId,
+    required Map<VitalMetricKind, double> readings,
+    required DateTime localTime,
+  }) async {
+    if (readings.isEmpty) throw ArgumentError('请填写至少一项');
+    await _db.transaction(() async {
+      for (final entry in readings.entries) {
+        final kind = entry.key;
+        final value = entry.value;
+        if (!value.isFinite ||
+            value <= 0 ||
+            (kind == VitalMetricKind.spo2 && value > 100) ||
+            kind == VitalMetricKind.bloodPressure ||
+            kind == VitalMetricKind.bmi) {
+          throw ArgumentError('请检查${kind.label}');
+        }
+        await recordVital(
+          profileId: profileId,
+          sourceId: manualSourceId,
+          metricType: kind.code,
+          value: value,
+          unit: kind.unit,
+          recordedAt: localTime.toUtc(),
+          tzOffsetMinutes: localTime.timeZoneOffset.inMinutes,
+        );
+      }
+    });
+  }
+
   /// 成组记录血压（收缩压 + 舒张压共享同一个 `measurementGroupId`）。
   Future<String> recordBloodPressure({
     required String profileId,
@@ -178,11 +210,17 @@ class VitalsRepository {
     // 按本地时间索引倒序找第 N 个不同的日期，不扫描或加载整份历史。
     final oldest = _db.selectOnly(t, distinct: true)
       ..addColumns([midnight])
-      ..where(t.profileId.equals(profileId) & t.deletedAt.isNull() &
-          _db.personalSource(t.sourceId, profileId))
+      ..where(
+        t.profileId.equals(profileId) &
+            t.deletedAt.isNull() &
+            _db.personalSource(t.sourceId, profileId),
+      )
       ..orderBy([OrderingTerm.desc(_localMs)])
       ..limit(1, offset: days - 1);
-    final since = coalesce<int>([subqueryExpression<int>(oldest), const Constant(-8640000000000000)]);
+    final since = coalesce<int>([
+      subqueryExpression<int>(oldest),
+      const Constant(-8640000000000000),
+    ]);
     return (_active(profileId)
           ..where((_) => _localMs.isBiggerOrEqual(since))
           ..orderBy([(t) => OrderingTerm.desc(_localMs), (t) => OrderingTerm.desc(t.id)]))

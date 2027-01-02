@@ -21,7 +21,7 @@ class AiConfigStore {
 
   static String? validateBaseUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
-    if (trimmed.isEmpty) return '请填写 Base URL';
+    if (trimmed.isEmpty) return '请填写 服务地址';
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         !uri.hasScheme ||
@@ -29,7 +29,7 @@ class AiConfigStore {
         uri.userInfo.isNotEmpty ||
         uri.hasQuery ||
         uri.hasFragment) {
-      return 'Base URL 格式不正确';
+      return '服务地址 格式不正确';
     }
     if (uri.scheme == 'https') return null;
     if (uri.scheme == 'http') {
@@ -97,6 +97,20 @@ class AiConfigStore {
       await _keyStore.write(keyFor(config.provider, normalizedUrl), config.apiKey.trim());
     }
     await _keyStore.delete(SecurityKeys.aiApiKey);
+  }
+
+  /// Changing a privacy preference must not commit pending endpoint or key edits.
+  Future<void> savePrivacy(AiConfig config) async {
+    final now = _db.nowMs();
+    await _db.batch((b) {
+      b.insertAllOnConflictUpdate(_db.appMeta, [
+        for (final (key, value) in [
+          (AppMetaKeys.aiSaveMealPhotos, config.saveMealPhotos),
+          (AppMetaKeys.aiShareDailySummary, config.shareDailySummary),
+        ])
+          AppMetaCompanion.insert(key: key, value: value.toString(), updatedAt: now),
+      ]);
+    });
   }
 
   Future<void> clearApiKey() async {

@@ -13,10 +13,17 @@ class SkyScene extends StatefulWidget {
 }
 
 class _SkySceneState extends State<SkyScene> with SingleTickerProviderStateMixin {
+  // The foreground settles before the stars, clouds and birds finish moving.
+  final _rise = ValueNotifier<double>(0);
   late final _motion = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 3800),
-  );
+  )..addListener(_updateRise);
+
+  void _updateRise() {
+    _rise.value = Curves.easeOutCubic.transform((_motion.value * 3.6).clamp(0.0, 1.0));
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -30,6 +37,7 @@ class _SkySceneState extends State<SkyScene> with SingleTickerProviderStateMixin
   @override
   void dispose() {
     _motion.dispose();
+    _rise.dispose();
     super.dispose();
   }
 
@@ -46,7 +54,13 @@ class _SkySceneState extends State<SkyScene> with SingleTickerProviderStateMixin
               left: 0,
               right: 0,
               height: widget.compact ? 103 : 154,
-              child: RepaintBoundary(child: CustomPaint(painter: _Sky(_motion, widget.night))),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  RepaintBoundary(child: CustomPaint(painter: _Sky(_motion, widget.night))),
+                  RepaintBoundary(child: CustomPaint(painter: _Landscape(_rise, widget.night))),
+                ],
+              ),
             ),
             widget.child,
           ],
@@ -63,6 +77,45 @@ class _Sky extends CustomPainter {
   @override
   bool shouldRepaint(_Sky old) => old.night != night || old.motion != motion;
 
+  static final _disk = Rect.fromCircle(center: Offset.zero, radius: 1);
+  static final _sun = Path()..addOval(_disk);
+  static final _moon = Path.combine(
+    PathOperation.difference,
+    _sun,
+    Path()..addOval(Rect.fromCircle(center: const Offset(.44, -.38), radius: .92)),
+  );
+  static final _orbPaint = Paint()
+    ..shader = const LinearGradient(
+      begin: Alignment.topRight,
+      end: Alignment.bottomLeft,
+      colors: [Color(0xfffffff5), Color(0xffffe69d)],
+    ).createShader(_disk);
+  static final _mist = Path()
+    ..moveTo(-42, 0)
+    ..quadraticBezierTo(-39, -7, -26, -6)
+    ..cubicTo(-24, -17, -13, -17, -9, -15)
+    ..cubicTo(-5, -34, 26, -30, 26, -10)
+    ..quadraticBezierTo(39, -10, 42, 0)
+    ..close();
+  static final _star = Path()
+    ..moveTo(0, -1.45)
+    ..quadraticBezierTo(0, 0, 1, 0)
+    ..quadraticBezierTo(0, 0, 0, 1.45)
+    ..quadraticBezierTo(0, 0, -1, 0)
+    ..quadraticBezierTo(0, 0, 0, -1.45);
+
+  static final _stars = _starField();
+  static List<(double, double, double, int)> _starField() {
+    final random = math.Random(21);
+    final stars = <(double, double, double, int)>[];
+    for (var i = 0; i < 48; i++) {
+      final x = random.nextDouble(), y = random.nextDouble() * 100 + 4;
+      if (x < .49 && y < 93) continue;
+      stars.add((x, y, .4 + random.nextDouble() * .85, i));
+    }
+    return stars;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     // The artwork uses a 154-unit coordinate system, including on the overview tiles.
@@ -74,7 +127,6 @@ class _Sky extends CustomPainter {
     final t = motion.value;
     final intro = Curves.easeOutCubic.transform((t * 3.6).clamp(0.0, 1.0));
     final sky = Offset.zero & size;
-    final base = night ? const Color(0xff211e54) : const Color(0xff064c47);
     canvas.drawRect(
       sky,
       Paint()
@@ -101,17 +153,16 @@ class _Sky extends CustomPainter {
         ).createShader(halo),
     );
     if (night) {
-      final stars = math.Random(21);
-      for (int i = 0; i < 48; i++) {
-        final x = stars.nextDouble() * w, y = stars.nextDouble() * 100 + 4;
-        if (x < w * .49 && y < 93) continue;
+      final starPaint = Paint();
+      for (final (x, y, radius, i) in _stars) {
         final a = (.53 + .34 * math.sin(i + t * 9)) * intro;
         canvas.drawCircle(
-          Offset(x, y),
-          .4 + stars.nextDouble() * .85,
-          Paint()..color = Colors.white.withValues(alpha: a),
+          Offset(x * w, y),
+          radius,
+          starPaint..color = Colors.white.withValues(alpha: a),
         );
       }
+      starPaint.color = cream;
       for (final (x, y, s) in const [
         (.57, 29.0, 3.1),
         (.69, 16.0, 1.8),
@@ -121,18 +172,11 @@ class _Sky extends CustomPainter {
         (.49, 17.0, 1.6),
       ]) {
         final radius = s * (1 + .26 * math.sin(x * 20 + 12 * t)) * intro;
-        final p = Path()..moveTo(0, -1.45 * radius);
-        for (final (px, py) in [
-          (radius, 0.0),
-          (0.0, radius * 1.45),
-          (-radius, 0.0),
-          (0.0, -1.45 * radius),
-        ]) {
-          p.quadraticBezierTo(0, 0, px, py);
-        }
+        if (radius <= 0) continue;
         canvas.save();
         canvas.translate(x * w, y);
-        canvas.drawPath(p, Paint()..color = cream);
+        canvas.scale(radius);
+        canvas.drawPath(_star, starPaint);
         canvas.restore();
       }
       final flight = ((t - .19) * 3.0).clamp(0.0, 1.0);
@@ -155,39 +199,18 @@ class _Sky extends CustomPainter {
         );
       }
     }
-    final disk = Rect.fromCircle(center: sun, radius: r);
-    final moon = Path()..addOval(disk);
-    final orb = night
-        ? Path.combine(
-            PathOperation.difference,
-            moon,
-            Path()
-              ..addOval(Rect.fromCircle(center: sun + Offset(.44 * r, -.38 * r), radius: r * .92)),
-          )
-        : moon;
-    canvas.drawPath(
-      orb,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topRight,
-          end: Alignment.bottomLeft,
-          colors: [Color(0xfffffff5), Color(0xffffe69d)],
-        ).createShader(disk),
-    );
+    canvas.save();
+    canvas.translate(sun.dx, sun.dy);
+    canvas.scale(r);
+    canvas.drawPath(night ? _moon : _sun, _orbPaint);
+    canvas.restore();
 
     void mist(double x, double y, double k) {
       final a = Offset(x * w + 9 * (t - .5), y);
-      final haze = Path()
-        ..moveTo(-42, 0)
-        ..quadraticBezierTo(-39, -7, -26, -6)
-        ..cubicTo(-24, -17, -13, -17, -9, -15)
-        ..cubicTo(-5, -34, 26, -30, 26, -10)
-        ..quadraticBezierTo(39, -10, 42, 0)
-        ..close();
       canvas.save();
       canvas.translate(a.dx, a.dy);
       canvas.scale(k, k * .72);
-      canvas.drawPath(haze, Paint()..color = Colors.white.withValues(alpha: night ? .13 : .26));
+      canvas.drawPath(_mist, Paint()..color = Colors.white.withValues(alpha: night ? .13 : .26));
       canvas.restore();
     }
 
@@ -209,6 +232,28 @@ class _Sky extends CustomPainter {
         );
       }
     }
+    canvas.restore();
+  }
+}
+
+class _Landscape extends CustomPainter {
+  _Landscape(this.rise, this.night) : super(repaint: rise);
+  final ValueNotifier<double> rise;
+  final bool night;
+
+  @override
+  bool shouldRepaint(_Landscape old) => old.rise != rise || old.night != night;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = size.height / 154;
+    if (scale <= 0) return;
+    final w = size.width / scale, h = 154.0;
+    final base = night ? const Color(0xff211e54) : const Color(0xff064c47);
+    final intro = rise.value;
+    canvas.save();
+    canvas.scale(scale);
+
     void ridge(List<double> y, Color color, double shift) {
       final delta = w / (y.length - 1);
       final path = Path()

@@ -31,7 +31,8 @@ Inspired by current top-tier mobile health apps: **Apple Health**, **Bevel**, **
 - The activity chart ends on the selected local day. Its green line shows logged minutes, with a date and exact duration on selection. Leave days without logs unscored. The chart does not estimate exercise readiness.
 - Use one PulseAddButton for each recording screen. Keep it beside the date on Today and in the app bar for Life, Vitals and Visits. Empty states use a local record illustration and only add a button for distinct actions such as clearing a filter.
 - Today keeps the active day independent of the timeline range and category. Opening a quick action carries the day into the form. Manage wearables from the profile.
-- The assistant shows examples as editable drafts. Keep camera and gallery on the meal card until an attachment or conversation calls for them in the composer.
+- The assistant shows examples as editable drafts. Show “长按发图 →” beside the send arrow for four seconds on first use. A tap on the empty send button brings the hint back. Long-press the arrow to choose the camera or gallery. A tap sends the draft. Only show the thumbnail and remove action after an image is selected. The meal card shares this draft.
+- Keep setup out of the unconfigured assistant header. When a send needs a model, show a tappable prompt above the composer for four seconds. Keep the draft on return from settings.
 - Profile counts link to visits, lab reports and follow-ups. Health card, medications and follow-ups share a segmented view that opens on the requested section.
 
 ## Life and sleep

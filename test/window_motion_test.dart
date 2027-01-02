@@ -8,6 +8,7 @@ import 'package:pulse_log/core/widgets/pulse_ui.dart';
 import 'package:pulse_log/core/widgets/scene_art.dart';
 import 'package:pulse_log/features/vitals/vital_scene.dart';
 import 'package:pulse_log/features/daily_habits/sleep_panel.dart';
+import 'package:pulse_log/features/daily_habits/sky_scene.dart';
 import 'package:pulse_log/features/vitals/vital_models.dart';
 import 'package:pulse_log/features/vitals/vitals_repository.dart';
 import 'package:pulse_log/features/workouts_sleep/sleep_workout_models.dart';
@@ -153,6 +154,35 @@ void main() {
     expect(find.text('+200 ml'), findsNothing);
     expect(t.binding.transientCallbackCount, 0);
   });
+  testWidgets('山林入场后停止通知重绘，天空独立运行并在结束后静止', (t) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Center(child: SkyScene(night: true, child: SizedBox(width: 320, height: 160))),
+      ),
+    );
+    final layers = t
+        .widgetList<CustomPaint>(
+          find.descendant(of: find.byType(SkyScene), matching: find.byType(CustomPaint)),
+        )
+        .toList();
+    expect(layers, hasLength(2));
+    int sky = 0, terrain = 0;
+    void onSky() => sky++;
+    void onTerrain() => terrain++;
+    layers.first.painter!.addListener(onSky);
+    layers.last.painter!.addListener(onTerrain);
+    await t.pump(const Duration(milliseconds: 1250));
+    expect(terrain, greaterThan(0));
+    final oldTerrain = terrain, oldSky = sky;
+    await t.pump(const Duration(milliseconds: 500));
+    expect(sky, greaterThan(oldSky));
+    expect(terrain, oldTerrain);
+    layers.first.painter!.removeListener(onSky);
+    layers.last.painter!.removeListener(onTerrain);
+    await t.pumpAndSettle();
+    expect(t.binding.transientCallbackCount, 0);
+  });
+
   testWidgets('减少动态效果时场景和同步状态静止', (t) async {
     await t.pumpWidget(
       const MaterialApp(

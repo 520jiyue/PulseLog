@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 
 import 'wearable_connector.dart';
+import '../workouts_sleep/sleep_workout_models.dart';
 
 /// 纯 Dart 穿戴导出文件解析器（支持标准 GPX 轨迹与通用健康 CSV）。
 abstract final class HealthFileImporter {
@@ -71,7 +72,7 @@ abstract final class HealthFileImporter {
     final rawLabel =
         '${typeRegex.firstMatch(xmlContent)?.group(1) ?? ''} ${nameRegex.firstMatch(xmlContent)?.group(1) ?? ''} ${fileName ?? ''}'
             .toLowerCase();
-    final activityType = _guessActivityType(rawLabel);
+    final activityType = WorkoutActivityType.detect(rawLabel).code;
 
     final avgHr = hrs.isEmpty ? null : hrs.reduce((a, b) => a + b) / hrs.length;
     final maxHr = hrs.isEmpty ? null : hrs.reduce(math.max);
@@ -192,23 +193,6 @@ abstract final class HealthFileImporter {
       return ('blood_glucose', 'mmol/L');
     }
     return null;
-  }
-
-  static String _guessActivityType(String raw) {
-    if (raw.contains('cycle') ||
-        raw.contains('bike') ||
-        raw.contains('ride') ||
-        raw.contains('骑')) {
-      return 'cycling';
-    }
-    if (raw.contains('swim') || raw.contains('泳')) return 'swimming';
-    if (raw.contains('walk') || raw.contains('hike') || raw.contains('徒步') || raw.contains('步行')) {
-      return 'walking';
-    }
-    if (raw.contains('strength') || raw.contains('力量') || raw.contains('健身')) {
-      return 'strength';
-    }
-    return 'running';
   }
 
   static List<String> _splitCsvLine(String line) {

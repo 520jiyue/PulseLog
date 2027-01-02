@@ -10,6 +10,8 @@ import 'package:pulse_log/core/database/repositories/profile_repository.dart';
 import 'package:pulse_log/core/providers/app_providers.dart';
 import 'package:pulse_log/core/security/key_store.dart';
 import 'package:pulse_log/core/vault/attachment_vault.dart';
+import 'package:pulse_log/core/vault/attachment_cipher.dart';
+import 'package:pulse_log/features/agent/services/agent_repository.dart';
 import 'package:pulse_log/features/agent/models/agent_models.dart';
 import 'package:pulse_log/features/agent/models/meal_time.dart';
 import 'package:pulse_log/features/agent/services/agent_controller.dart';
@@ -38,6 +40,49 @@ class _PhotoClient extends OpenAiCompatibleClient {
 }
 
 void main() {
+  test('长对话分批加载、会话隔离并保持同一毫秒内的消息顺序', () async {
+    final db = AppDatabase(NativeDatabase.memory());
+    final defaults = await ProfileRepository(db).ensureDefaults();
+    final repo = AgentRepository(db);
+    final a = await repo.createConversation(defaults.profileId);
+    final b = await repo.createConversation(defaults.profileId);
+    await db.batch((batch) {
+      batch.insertAll(db.agentMessages, [
+        for (var i = 0; i < 83; i++)
+          AgentMessagesCompanion.insert(
+            id: 'row$i',
+            conversationId: a.id,
+            role: 'user',
+            content: '$i',
+            createdAt: 1,
+          ),
+      ]);
+    });
+    await repo.appendMessage(conversationId: b.id, role: 'user', content: '另一个会话');
+    final c = ProviderContainer(overrides: [agentRepositoryProvider.overrideWithValue(repo)]);
+    addTearDown(() async {
+      c.dispose();
+      await db.close();
+    });
+    final feed = agentSessionMessagesProvider(a.id);
+    final sub = c.listen(feed, (_, _) {});
+    final first = await c.read(feed.future);
+    // Extra row is a sentinel for the history button.
+    expect(first.length, MessageWindow.pageSize + 1);
+    expect(first.first.content, '42');
+    expect(first.last.content, '82');
+    c.read(messageWindowProvider(a.id).notifier).loadEarlier();
+    expect((await c.read(feed.future)).first.content, '2');
+    c.read(messageWindowProvider(a.id).notifier).loadEarlier();
+    final all = await c.read(feed.future);
+    expect(all.map((m) => m.content), [for (var i = 0; i < 83; i++) '$i']);
+    expect(c.read(messageWindowProvider(b.id)), MessageWindow.pageSize);
+    sub.close();
+    await c.pump();
+    // Reopening the same conversation must start with a fresh window.
+    expect(c.read(messageWindowProvider(a.id)), MessageWindow.pageSize);
+  });
+
   test('两个本地模型服务验证密钥、实际历史消息及摘要开关', () async {
     final db = AppDatabase(NativeDatabase.memory());
     final defaults = await ProfileRepository(db).ensureDefaults();
@@ -88,7 +133,7 @@ void main() {
     await store.save(
       AiConfig(baseUrl: 'http://127.0.0.1:${a.port}', apiKey: 'keyA', modelName: 'model'),
     );
-    await ctrl.sendMessage(text: 'A的历史');
+    await ctrl.sendMessage(text: 'A的历史，回顾我的饮水记录');
     expect(c.read(agentControllerProvider).error, isNull);
     await store.save(
       AiConfig(
@@ -107,6 +152,14 @@ void main() {
     expect(requests.last.$2, contains('B的输入'));
     expect(requests.last.$2, isNot(contains('A的历史')));
     expect(requests.last.$2, isNot(contains('今日饮水')));
+    final bytes = Uint8List(96 * 1024)..[100] = 173;
+    await ctrl.sendMessage(text: '图片里有什么？', imageBytes: bytes, imageMime: 'image/png');
+    expect(c.read(agentControllerProvider).error, isNull);
+    final data = jsonDecode(requests.last.$2);
+    final parts = data['messages'].last['content'];
+    expect(parts.first['text'], '图片里有什么？');
+    expect(parts.last['image_url']['url'], 'data:image/png;base64,${base64Encode(bytes)}');
+    expect(requests.last.$1, 'Bearer keyB');
     // ignore: avoid_print
     print('mock-request bytes=${requests.map((r) => utf8.encode(r.$2).length).join(",")}');
   });
@@ -131,14 +184,15 @@ void main() {
     final defaults = await ProfileRepository(db).ensureDefaults();
     final dir = await Directory.systemTemp.createTemp('meal_test');
     final client = _PhotoClient();
+    final vault = AttachmentVault(dir, cipher: AttachmentCipher(Uint8List(32)));
     final boot = AppBootstrap(
       database: db,
-      vault: AttachmentVault(dir),
+      vault: vault,
       keyStore: InMemoryKeyStore(),
       appDataDir: dir,
       profileId: defaults.profileId,
       manualSourceId: defaults.manualSourceId,
-      vaultEncrypted: false,
+      vaultEncrypted: true,
     );
     final c = ProviderContainer(
       overrides: [
@@ -209,5 +263,20 @@ void main() {
       mealLogs: [row],
     );
     expect(prompt, contains('480 kcal'));
+
+    final store = c.read(aiConfigStoreProvider)!;
+    await store.save((await store.load()).copyWith(saveMealPhotos: true));
+    final source = Uint8List(96 * 1024)..[200] = 17;
+    await ctrl.sendMessage(text: '', imageBytes: source);
+    expect(c.read(agentControllerProvider).error, isNull);
+    final rows = await repo.listRecentMessages(id);
+    final user = rows.lastWhere((row) => row.role == 'user');
+    expect(user.content, '[图片]');
+    final blob = await db.select(db.blobs).getSingle();
+    expect(user.imageBlobId, blob.id);
+    expect(await vault.readBytes(blob.vaultRelPath), source);
+    final action = ActionDraftParser.decodeDrafts(rows.last.draftsJson).single.action;
+    expect((action as MealDraftAction).photoBlobId, blob.id);
+    expect(rows.last.content, contains('哪天'));
   });
 }

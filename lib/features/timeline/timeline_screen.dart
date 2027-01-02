@@ -21,6 +21,7 @@ import '../vitals/vital_form_screen.dart';
 import '../vitals/vital_models.dart';
 import '../vitals/vital_scene.dart';
 import '../workouts_sleep/sleep_workout_models.dart';
+import '../workouts_sleep/workout_editor.dart';
 
 enum _TimelineCategory {
   all('全部'),
@@ -70,6 +71,30 @@ class TimelineScreen extends ConsumerStatefulWidget {
 }
 
 class _TimelineScreenState extends ConsumerState<TimelineScreen> {
+  // The timeline already renders missing rows as empty. Avoid a full rebuild
+  // for each empty query completing independently on first open.
+  List<T> _rows<T>(StreamProvider<List<T>> source) {
+    return ref.watch(
+          source.select((data) {
+            final rows = data.value;
+            return rows == null || rows.isEmpty ? null : rows;
+          }),
+        ) ??
+        const [];
+  }
+
+  // Present the interactive header first, without waiting for the charts
+  // and history to be laid out. This runs only once per mounted timeline.
+  bool _showDetails = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _showDetails = true);
+    });
+  }
+
   _TimelineCategory _filter = _TimelineCategory.all;
   bool _onlySelectedDay = true;
   int _pageLimit = 24;
@@ -171,40 +196,31 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
   Widget build(BuildContext context) {
     final todayWindow = (day: localDay(_selectedDay), limit: null);
     final window = _onlySelectedDay ? todayWindow : (day: null, limit: _pageLimit + 1);
-    final waterLogs =
-        ref
-            .watch(
-              _onlySelectedDay
-                  ? waterWindowProvider(todayWindow)
-                  : waterDaysProvider(_pageLimit + 1),
-            )
-            .value ??
-        const [];
-    final waterGoal =
-        ref.watch(waterGoalMlStreamProvider).value ?? DailyHabitsRepository.defaultWaterGoalMl;
-    final mealLogs = ref.watch(mealWindowProvider(window)).value ?? const [];
-    final dots = ref.watch(habitDotsProvider).value ?? const [];
-    final sleepList = ref.watch(allSleepStreamProvider).value ?? const [];
-    final workouts = ref.watch(allWorkoutsStreamProvider).value ?? const [];
-    final vitals =
-        ref
-            .watch(
-              _onlySelectedDay
-                  ? vitalWindowProvider(todayWindow)
-                  : vitalDaysProvider(_pageLimit + 1),
-            )
-            .value ??
-        const [];
-    final visits = ref.watch(allVisitsStreamProvider).value ?? const [];
+    final waterLogs = _rows(
+      _onlySelectedDay ? waterWindowProvider(todayWindow) : waterDaysProvider(_pageLimit + 1),
+    );
+    final waterGoal = ref.watch(
+      waterGoalMlStreamProvider.select(
+        (data) => data.value ?? DailyHabitsRepository.defaultWaterGoalMl,
+      ),
+    );
+    final mealLogs = _rows(mealWindowProvider(window));
+    final dots = _rows(habitDotsProvider);
+    final sleepList = _rows(allSleepStreamProvider);
+    final workouts = _rows(allWorkoutsStreamProvider);
+    final vitals = _rows(
+      _onlySelectedDay ? vitalWindowProvider(todayWindow) : vitalDaysProvider(_pageLimit + 1),
+    );
+    final visits = _rows(allVisitsStreamProvider);
     final ink = PulseColors.inkOf(context);
     final muted = PulseColors.mutedOf(context);
 
     final dayWater = sumWaterForDay(
-      ref.watch(waterWindowProvider(todayWindow)).value ?? const [],
+      _onlySelectedDay ? waterLogs : _rows(waterWindowProvider(todayWindow)),
       _selectedDay,
     );
     final dayMeals = summarizeMealsForDay(
-      ref.watch(mealWindowProvider(todayWindow)).value ?? const [],
+      _onlySelectedDay ? mealLogs : _rows(mealWindowProvider(todayWindow)),
       _selectedDay,
     );
     final now = DateTime.now();
@@ -221,7 +237,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
     final workoutBars = workoutMinutesByDay(workouts, _selectedDay);
 
     // 体重趋势迷你折线
-    final weights = ref.watch(weightTrendProvider(todayWindow.day)).value ?? const [];
+    final weights = _rows(weightTrendProvider(todayWindow.day));
     final latestWeight = weights.firstOrNull?.valueNum;
     final weightSpark = weights.reversed.map((e) => e.valueNum).toList();
 
@@ -331,11 +347,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
             icon: WorkoutActivityType.fromCode(w.activityType).icon,
             startColor: PulseColors.workout,
             trailingText: '${(w.durationSeconds / 60).round()} 分钟',
-            onTap: () => Navigator.of(context).push(
-              PulsePageRoute<void>(
-                builder: (_) => DailyScreen(recordDay: _backfill, initialTab: 3),
-              ),
-            ),
+            onTap: () => showWorkoutDetails(context, ref, w),
           ),
       for (final entry in synced.entries)
         _TimelineEntry(
@@ -414,7 +426,7 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
         : scopedEntries.where((e) => e.category == _filter).toList();
 
     final grouped = <String, List<_TimelineEntry>>{};
-    final dayFormat = DateFormat('yyyy年M月d日');
+    late final dayFormat = DateFormat('yyyy年M月d日');
     for (final e in entries.take(_pageLimit)) {
       final key = dayFormat.format(e.localTime);
       grouped.putIfAbsent(key, () => []).add(e);
@@ -424,279 +436,245 @@ class _TimelineScreenState extends ConsumerState<TimelineScreen> {
       body: SafeArea(
         bottom: false,
         child: ListView(
+          scrollCacheExtent: const ScrollCacheExtent.pixels(56),
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 110),
           children: [
             // 可左右滑动的周历 + 滑动胶囊选中态 + 月历弹层
-            StaggeredReveal(
-              index: 0,
-              child: WeekDatePicker(
-                selectedDay: _selectedDay,
-                onAdd: _openQuickAdd,
-                onSelectDay: (d) => setState(() {
-                  _selectedDay = d;
-                  _pageLimit = 24;
-                }),
-                dayDots: dayDots,
-              ),
+            WeekDatePicker(
+              selectedDay: _selectedDay,
+              onAdd: _openQuickAdd,
+              onSelectDay: (d) => setState(() {
+                _selectedDay = d;
+                _pageLimit = 24;
+              }),
+              dayDots: dayDots,
             ),
             const SizedBox(height: 14),
-
-            // 液态波浪渐变喝水 Hero（独立光栅层）
-            StaggeredReveal(
-              index: 1,
-              child: RepaintBoundary(
-                child: WaterWaveHeroCard(
-                  currentMl: dayWater,
-                  goalMl: waterGoal,
-                  subtitle: dayWater >= waterGoal
-                      ? (isViewingToday
-                            ? '今日饮水目标已达成'
-                            : '${DateFormat('M月d日').format(selectedOnly)}目标已达成')
-                      : '距目标还差 ${waterGoal - dayWater} ml',
-                  onQuickAdd: _quickWater,
-                  onTapGoal: () => _openHabit(0),
-                ),
-              ),
+            WaterWaveHeroCard(
+              currentMl: dayWater,
+              goalMl: waterGoal,
+              subtitle: dayWater >= waterGoal
+                  ? (isViewingToday
+                        ? '今日饮水目标已达成'
+                        : '${DateFormat('M月d日').format(selectedOnly)}目标已达成')
+                  : '距目标还差 ${waterGoal - dayWater} ml',
+              onQuickAdd: _quickWater,
+              onTapGoal: () => _openHabit(0),
             ),
             const SizedBox(height: 14),
-
-            // 记录与趋势以选择的日期为截止日。
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _OverviewTile(
-                    type: _TimelineCategory.meal,
-                    title: '饮食',
-                    icon: Icons.restaurant_rounded,
-                    value: '${dayMeals.meals.length}',
-                    unit: '餐',
-                    detail: dayMeals.hasCalories
-                        ? '${dayMeals.totalCalories.round()} kcal'
-                        : dayMeals.meals.isEmpty
-                        ? '还没记餐'
-                        : '未记录热量',
-                    onTap: () => _openHabit(1),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _OverviewTile(
-                    title: '睡眠',
-                    icon: Icons.bedtime_rounded,
-                    type: _TimelineCategory.sleep,
-                    value: avgSleep == null ? '—' : (avgSleep / 60).toStringAsFixed(1),
-                    unit: avgSleep == null ? '' : 'h',
-                    detail: '7 天均值 · 主睡眠',
-                    chart: MiniBarSparkline(
-                      values: sleepBars,
-                      color: const Color(0xffc5baff),
-                      height: 21,
+            if (_showDetails) ...[
+              // 记录与趋势以选择的日期为截止日。
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _OverviewTile(
+                      type: _TimelineCategory.meal,
+                      title: '饮食',
+                      icon: Icons.restaurant_rounded,
+                      value: '${dayMeals.meals.length}',
+                      unit: '餐',
+                      detail: dayMeals.hasCalories
+                          ? '${dayMeals.totalCalories.round()} kcal'
+                          : dayMeals.meals.isEmpty
+                          ? '还没记餐'
+                          : '未记录热量',
+                      onTap: () => _openHabit(1),
                     ),
-                    onTap: () => _openHabit(2),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _OverviewTile(
-                    title: '运动',
-                    icon: Icons.directions_run_rounded,
-                    type: _TimelineCategory.workout,
-                    value: '${weeklyWorkouts.totalMinutes}',
-                    unit: '分',
-                    detail: '近 7 天 · ${weeklyWorkouts.count} 次',
-                    chart: MiniBarSparkline(
-                      values: workoutBars,
-                      color: const Color(0xff87ecc2),
-                      height: 21,
-                    ),
-                    onTap: () => _openHabit(3),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _OverviewTile(
-                    title: '体重',
-                    icon: Icons.monitor_weight_rounded,
-                    type: _TimelineCategory.vital,
-                    kg: latestWeight,
-                    value: latestWeight?.toStringAsFixed(1) ?? '—',
-                    unit: latestWeight == null ? '' : 'kg',
-                    detail: weightSpark.length >= 2
-                        ? '近 ${weightSpark.length} 次 · ${weightSpark.last > weightSpark.first ? "+" : ""}${(weightSpark.last - weightSpark.first).toStringAsFixed(1)} kg'
-                        : latestWeight == null
-                        ? '记体重'
-                        : '最近一次测量',
-                    chart: weightSpark.length >= 2
-                        ? MiniLineSparkline(
-                            values: weightSpark,
-                            timestamps: weights.reversed.map((w) => w.recordedAt).toList(),
-                            color: const Color(0xffffd4b4),
-                            height: 20,
-                          )
-                        : null,
-                    onTap: () => _openDatedForm(false),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: PopupMenuButton<bool>(
-                      tooltip: '记录范围',
-                      initialValue: _onlySelectedDay,
-                      onSelected: (day) => setState(() => _onlySelectedDay = day),
-                      itemBuilder: (_) => const [
-                        PopupMenuItem(value: true, child: Text('当日记录')),
-                        PopupMenuItem(value: false, child: Text('全部记录')),
-                      ],
-                      child: SizedBox(
-                        height: 48,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                _onlySelectedDay ? (isViewingToday ? '今日记录' : '当日记录') : '全部记录',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 18,
-                                  color: ink,
-                                ),
-                              ),
-                            ),
-                            Icon(Icons.expand_more_rounded, color: muted, size: 21),
-                          ],
-                        ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _OverviewTile(
+                      title: '睡眠',
+                      icon: Icons.bedtime_rounded,
+                      type: _TimelineCategory.sleep,
+                      value: avgSleep == null ? '—' : (avgSleep / 60).toStringAsFixed(1),
+                      unit: avgSleep == null ? '' : 'h',
+                      detail: '7 天均值 · 主睡眠',
+                      chart: MiniBarSparkline(
+                        values: sleepBars,
+                        color: const Color(0xffc5baff),
+                        height: 21,
                       ),
+                      onTap: () => _openHabit(2),
                     ),
                   ),
-                ),
-                PopupMenuButton<_TimelineCategory>(
-                  tooltip: '筛选记录',
-                  initialValue: _filter,
-                  onSelected: (category) => setState(() => _filter = category),
-                  itemBuilder: (_) => [
-                    for (final c in _TimelineCategory.values)
-                      PopupMenuItem(
-                        value: c,
-                        child: Text(c == _TimelineCategory.all ? '全部分类' : c.label),
-                      ),
-                  ],
-                  child: SizedBox(
-                    height: 48,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.filter_list_rounded,
-                          size: 19,
-                          color: _filter == _TimelineCategory.all ? muted : ink,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          _filter == _TimelineCategory.all ? '分类' : _filter.label,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: _filter == _TimelineCategory.all ? muted : ink,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            AnimatedSwitcher(
-              duration: PulseMotion.durationOf(context, PulseMotion.normal),
-              switchInCurve: PulseMotion.smooth,
-              transitionBuilder: (child, anim) => FadeTransition(
-                opacity: anim,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.03),
-                    end: Offset.zero,
-                  ).animate(anim),
-                  child: child,
-                ),
+                ],
               ),
-              child: entries.isEmpty
-                  ? PulseEmptyState(
-                      key: ValueKey(
-                        'empty_${_filter.name}_${_onlySelectedDay}_${selectedOnly.toIso8601String()}',
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _OverviewTile(
+                      title: '运动',
+                      icon: Icons.directions_run_rounded,
+                      type: _TimelineCategory.workout,
+                      value: '${weeklyWorkouts.totalMinutes}',
+                      unit: '分',
+                      detail: '近 7 天 · ${weeklyWorkouts.count} 次',
+                      chart: MiniBarSparkline(
+                        values: workoutBars,
+                        color: const Color(0xff87ecc2),
+                        height: 21,
                       ),
-                      icon: Icons.event_note_rounded,
-                      accentColor: PulseColors.water,
-                      title: _filter != _TimelineCategory.all
-                          ? '没有符合条件的记录'
-                          : _onlySelectedDay
-                          ? '当天还没有记录'
-                          : '还没有记录',
-                      actionLabel: _filter != _TimelineCategory.all
-                          ? '清除筛选'
-                          : _onlySelectedDay
-                          ? '查看全部日期'
-                          : '快捷记录',
-                      onAction: _filter != _TimelineCategory.all
-                          ? () => setState(() => _filter = _TimelineCategory.all)
-                          : _onlySelectedDay
-                          ? () => setState(() => _onlySelectedDay = false)
-                          : _openQuickAdd,
-                    )
-                  : Column(
-                      key: ValueKey(
-                        'list_${_filter.name}_${_onlySelectedDay}_${selectedOnly.toIso8601String()}',
-                      ),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final entry in grouped.entries) ...[
-                          if (!_onlySelectedDay)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6, bottom: 8, left: 4),
-                              child: Text(
-                                entry.key,
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: muted,
-                                ),
-                              ),
-                            ),
-                          BentoCard(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                            child: Column(
-                              children: [
-                                for (var i = 0; i < entry.value.length; i++)
-                                  _TimelineAxisRow(
-                                    item: entry.value[i],
-                                    isFirst: i == 0,
-                                    isLast: i == entry.value.length - 1,
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 12),
+                      onTap: () => _openHabit(3),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _OverviewTile(
+                      title: '体重',
+                      icon: Icons.monitor_weight_rounded,
+                      type: _TimelineCategory.vital,
+                      kg: latestWeight,
+                      value: latestWeight?.toStringAsFixed(1) ?? '—',
+                      unit: latestWeight == null ? '' : 'kg',
+                      detail: weightSpark.length >= 2
+                          ? '近 ${weightSpark.length} 次 · ${weightSpark.last > weightSpark.first ? "+" : ""}${(weightSpark.last - weightSpark.first).toStringAsFixed(1)} kg'
+                          : latestWeight == null
+                          ? '记体重'
+                          : '最近一次测量',
+                      chart: weightSpark.length >= 2
+                          ? MiniLineSparkline(
+                              values: weightSpark,
+                              timestamps: weights.reversed.map((w) => w.recordedAt).toList(),
+                              color: const Color(0xffffd4b4),
+                              height: 20,
+                            )
+                          : null,
+                      onTap: () => _openDatedForm(false),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: PopupMenuButton<bool>(
+                        tooltip: '记录范围',
+                        initialValue: _onlySelectedDay,
+                        onSelected: (day) => setState(() => _onlySelectedDay = day),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: true, child: Text('当日记录')),
+                          PopupMenuItem(value: false, child: Text('全部记录')),
                         ],
-                      ],
+                        child: SizedBox(
+                          height: 48,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  _onlySelectedDay ? (isViewingToday ? '今日记录' : '当日记录') : '全部记录',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 18,
+                                    color: ink,
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.expand_more_rounded, color: muted, size: 21),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
-            ),
-            if (entries.length > _pageLimit)
-              TextButton(
-                onPressed: () => setState(() => _pageLimit += 24),
-                child: const Text('加载更多记录'),
+                  ),
+                  PopupMenuButton<_TimelineCategory>(
+                    tooltip: '筛选记录',
+                    initialValue: _filter,
+                    onSelected: (category) => setState(() => _filter = category),
+                    itemBuilder: (_) => [
+                      for (final c in _TimelineCategory.values)
+                        PopupMenuItem(
+                          value: c,
+                          child: Text(c == _TimelineCategory.all ? '全部分类' : c.label),
+                        ),
+                    ],
+                    child: SizedBox(
+                      height: 48,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.filter_list_rounded,
+                            size: 19,
+                            color: _filter == _TimelineCategory.all ? muted : ink,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _filter == _TimelineCategory.all ? '分类' : _filter.label,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: _filter == _TimelineCategory.all ? muted : ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(height: 4),
+              if (entries.isEmpty)
+                PulseEmptyState(
+                  key: ValueKey(
+                    'empty_${_filter.name}_${_onlySelectedDay}_${selectedOnly.toIso8601String()}',
+                  ),
+                  icon: Icons.event_note_rounded,
+                  accentColor: PulseColors.water,
+                  title: _filter != _TimelineCategory.all
+                      ? '没有符合条件的记录'
+                      : _onlySelectedDay
+                      ? '当天还没有记录'
+                      : '还没有记录',
+                  actionLabel: _filter != _TimelineCategory.all
+                      ? '清除筛选'
+                      : _onlySelectedDay
+                      ? '查看全部日期'
+                      : '快捷记录',
+                  onAction: _filter != _TimelineCategory.all
+                      ? () => setState(() => _filter = _TimelineCategory.all)
+                      : _onlySelectedDay
+                      ? () => setState(() => _onlySelectedDay = false)
+                      : _openQuickAdd,
+                ),
+              for (final entry in grouped.entries) ...[
+                if (!_onlySelectedDay)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6, bottom: 8, left: 4),
+                    child: Text(
+                      entry.key,
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: muted),
+                    ),
+                  ),
+                BentoCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < entry.value.length; i++)
+                        _TimelineAxisRow(
+                          item: entry.value[i],
+                          isFirst: i == 0,
+                          isLast: i == entry.value.length - 1,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (entries.length > _pageLimit)
+                TextButton(
+                  onPressed: () => setState(() => _pageLimit += 24),
+                  child: const Text('加载更多记录'),
+                ),
+            ],
           ],
         ),
       ),

@@ -17,12 +17,16 @@ import '../../core/widgets/pulse_ui.dart';
 import '../agent/services/agent_controller.dart';
 import '../agent/ui/ai_settings_screen.dart';
 import '../integrations/data_sources_screen.dart';
+import '../integrations/wearable_sources.dart';
 import '../integrations/xiaomi/xiaomi_sync_controller.dart';
 import '../medical_records/care_plan_screen.dart';
 import '../medical_records/follow_ups/follow_up_repository.dart';
 import '../vitals/vitals_screen.dart';
 import '../medical_records/visits/visits_screen.dart';
 import '../timeline/doctor_review_screen.dart';
+import '../../core/diagnostics/diagnostic_log.dart';
+import '../../core/diagnostics/project_updates.dart';
+import 'support_screen.dart';
 import 'archive_maintenance.dart';
 import 'archive_shortcut.dart';
 import '../medical_records/medications/medication_repository.dart';
@@ -36,8 +40,9 @@ class ProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final profile = ref.watch(activeProfileStreamProvider).value;
     final aiConfig = ref.watch(aiConfigFutureProvider);
+    final aiReady = aiConfig.value?.isConfigured == true && !aiConfig.hasError;
     final lock = ref.watch(appLockControllerProvider);
-    final xiaomiState = ref.watch(xiaomiSyncControllerProvider);
+    final wearables = ref.watch(wearableSourcesProvider.select(wearableOverview));
     final ink = PulseColors.inkOf(context);
 
     final history = ref.watch(allVisitsStreamProvider).value;
@@ -48,20 +53,20 @@ class ProfileScreen extends ConsumerWidget {
         (data) => data.value?.where((m) => m.status == MedicationStatus.active.code).length,
       ),
     );
-    final labs = ref.watch(allLabReportsStreamProvider).value?.length;
+    final labs = ref.watch(allLabReportsStreamProvider.select((data) => data.value?.length));
     final pending = ref
         .watch(allFollowUpsStreamProvider)
         .value
         ?.where((r) => r.reminderStatus == FollowUpStatus.pending.code)
         .length;
     final dark = PulseColors.isDark(context);
-    final aiReady = aiConfig.value?.isConfigured == true && !aiConfig.hasError;
     void open(Widget screen) =>
         Navigator.of(context).push(PulsePageRoute<void>(builder: (_) => screen));
 
     return Scaffold(
       appBar: pulseTabAppBar(context, title: const Text('档案')),
       body: ListView(
+        scrollCacheExtent: const ScrollCacheExtent.pixels(56),
         padding: const EdgeInsets.fromLTRB(
           PulseLayout.gutter,
           4,
@@ -246,17 +251,9 @@ class ProfileScreen extends ConsumerWidget {
                 icon: Icons.watch_rounded,
                 accent: PulseColors.xiaomiHeroEnd,
                 title: '手环与数据源',
-                status: !xiaomiState.loaded
-                    ? '—'
-                    : xiaomiState.syncing
-                    ? '同步中'
-                    : !xiaomiState.connected
-                    ? '未连接'
-                    : xiaomiState.lastError != null
-                    ? '同步异常'
-                    : '已连接',
-                active: xiaomiState.connected && xiaomiState.lastError == null,
-                busy: xiaomiState.syncing,
+                status: wearables.label,
+                active: wearables.active,
+                busy: wearables.busy,
                 onTap: () => open(const DataSourcesScreen()),
               ),
               ListenableBuilder(
@@ -275,6 +272,16 @@ class ProfileScreen extends ConsumerWidget {
                   active: lock.initialized && lock.enabled && !lock.failed,
                   onTap: () => open(const BackupSecurityScreen()),
                 ),
+              ),
+              _ArchiveLink(
+                icon: Icons.system_update_rounded,
+                accent: PulseColors.waterDeep,
+                title: '更新与反馈',
+                status: ref
+                    .watch(buildInfoProvider)
+                    .maybeWhen(data: (info) => 'v${info.version}', orElse: () => '诊断日志'),
+                active: false,
+                onTap: () => open(const SupportScreen()),
               ),
             ],
           ),
@@ -468,12 +475,17 @@ class _BackupSecurityScreenState extends ConsumerState<BackupSecurityScreen> {
         fileName: 'pulselog_backup_$stamp.pulselog',
         bytes: bytes,
       );
+      DiagnosticLog.instance.record(
+        Operation.backup,
+        saved == null ? Outcome.cancelled : Outcome.ok,
+      );
       if (mounted && saved != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('加密备份已保存（${(bytes.length / 1024).toStringAsFixed(1)} KB）')),
         );
       }
     } catch (e) {
+      DiagnosticLog.instance.record(Operation.backup, Outcome.failed, error: e);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('导出备份失败：${e is BackupException ? e.message : '请检查存储和附件'}')),
@@ -564,10 +576,12 @@ class _BackupSecurityScreenState extends ConsumerState<BackupSecurityScreen> {
       } finally {
         await _reloadArchive();
       }
+      DiagnosticLog.instance.record(Operation.restore, Outcome.ok);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('备份恢复完成，已重新加载档案')));
       }
     } catch (e) {
+      DiagnosticLog.instance.record(Operation.restore, Outcome.failed, error: e);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('恢复失败：${e is BackupException ? e.message : '请检查文件和存储空间'}')),

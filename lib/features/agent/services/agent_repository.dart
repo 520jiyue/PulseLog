@@ -52,11 +52,33 @@ class AgentRepository {
     return (_db.select(_db.agentConversations)..where((t) => t.id.equals(id))).getSingle();
   }
 
-  Stream<List<AgentMessage>> watchMessages(String conversationId) {
+  Future<List<AgentConversation>> conversations(String profileId, String service) =>
+      (_db.select(_db.agentConversations)
+            ..where(
+              (t) => t.profileId.equals(profileId) & t.deletedAt.isNull() & t.id.like('$service:%'),
+            )
+            ..orderBy([(t) => OrderingTerm.desc(t.updatedAt), (t) => OrderingTerm.desc(t.rowId)])
+            ..limit(50))
+          .get();
+
+  Future<bool> resume(String id, String profileId, String service) async {
+    if (!id.startsWith('$service:')) return false;
+    final n =
+        await (_db.update(
+              _db.agentConversations,
+            )..where((t) => t.id.equals(id) & t.profileId.equals(profileId) & t.deletedAt.isNull()))
+            .write(AgentConversationsCompanion(updatedAt: Value(_db.nowMs())));
+    return n == 1;
+  }
+
+  // Page from the newest end of the conversation index, including ties by rowid.
+  Stream<List<AgentMessage>> watchMessages(String conversationId, {required int limit}) {
     return (_db.select(_db.agentMessages)
           ..where((t) => t.conversationId.equals(conversationId))
-          ..orderBy([(t) => OrderingTerm.asc(t.createdAt), (t) => OrderingTerm.asc(t.rowId)]))
-        .watch();
+          ..orderBy([(t) => OrderingTerm.desc(t.createdAt), (t) => OrderingTerm.desc(t.rowId)])
+          ..limit(limit))
+        .watch()
+        .map((rows) => rows.reversed.toList(growable: false));
   }
 
   Future<List<AgentMessage>> listRecentMessages(String conversationId, {int limit = 16}) async {
@@ -94,11 +116,25 @@ class AgentRepository {
               createdAt: now,
             ),
           );
+      if (role == 'user' && content.trim().isNotEmpty) {
+        final title = String.fromCharCodes(
+          content.trim().replaceAll(RegExp(r'\s+'), ' ').runes.take(30),
+        );
+        await (_db.update(_db.agentConversations)
+              ..where((t) => t.id.equals(conversationId) & t.title.equals('新对话')))
+            .write(AgentConversationsCompanion(title: Value(title)));
+      }
       await (_db.update(_db.agentConversations)..where((t) => t.id.equals(conversationId))).write(
         AgentConversationsCompanion(updatedAt: Value(now)),
       );
     });
     return id;
+  }
+
+  Future<void> attachMealPhoto(String messageId, String blobId) async {
+    await (_db.update(_db.agentMessages)
+          ..where((t) => t.id.equals(messageId) & t.role.equals('user')))
+        .write(AgentMessagesCompanion(imageBlobId: Value(blobId)));
   }
 
   // One transaction claims the pending draft, writes the health row and

@@ -24,6 +24,11 @@ abstract final class ActionDraftParser {
         final decoded = jsonDecode(jsonText);
         if (decoded is Map) {
           final map = decoded.map((k, v) => MapEntry(k.toString(), v));
+          // A code sample or JSON translation inside a normal answer
+          // must not replace the surrounding explanation.
+          if (!map.containsKey('actions') && !map.containsKey('reply')) {
+            return AgentReply(replyText: trimmed, modelName: modelName);
+          }
           final reply = map['reply']?.toString().trim() ??
               map['message']?.toString().trim() ??
               '';

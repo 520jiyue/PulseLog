@@ -1525,10 +1525,9 @@ class SplitMorphBottomDock extends StatelessWidget {
             ),
           ];
 
-    return AnimatedPadding(
-      duration: PulseMotion.durationOf(context, const Duration(milliseconds: 160)),
-      curve: PulseMotion.smooth,
-      padding: EdgeInsets.only(bottom: keyboardOpen ? keyboardBottom : 0),
+    // Follow the platform inset directly so the input bar doesn't chase the IME.
+    return Padding(
+      padding: EdgeInsets.only(bottom: keyboardBottom),
       child: DecoratedBox(
         decoration: BoxDecoration(
           gradient: keyboardOpen
@@ -1645,28 +1644,32 @@ class SplitMorphBottomDock extends StatelessWidget {
                                 child: Stack(
                                   fit: StackFit.expand,
                                   children: [
-                                    AnimatedAlign(
-                                      alignment: AlignmentDirectional(
-                                        destinations.length < 2
-                                            ? 0
-                                            : 2 * selectedTabIndex / (destinations.length - 1) - 1,
-                                        0,
-                                      ),
-                                      duration: PulseMotion.durationOf(
-                                        context,
-                                        const Duration(milliseconds: 260),
-                                      ),
-                                      curve: PulseMotion.smooth,
-                                      child: FractionallySizedBox(
-                                        widthFactor: 1 / destinations.length,
-                                        heightFactor: 1,
-                                        child: DecoratedBox(
-                                          key: const ValueKey('dock_indicator'),
-                                          decoration: BoxDecoration(
-                                            color: isDark
-                                                ? const Color(0xff263e62)
-                                                : const Color(0xffe1eeff),
-                                            borderRadius: BorderRadius.circular(24),
+                                    FractionallySizedBox(
+                                      alignment: AlignmentDirectional.centerStart,
+                                      widthFactor: 1 / destinations.length,
+                                      heightFactor: 1,
+                                      child: AnimatedSlide(
+                                        offset: Offset(
+                                          (Directionality.of(context) == TextDirection.rtl
+                                                  ? -1.0
+                                                  : 1.0) *
+                                              selectedTabIndex,
+                                          0,
+                                        ),
+                                        duration: PulseMotion.durationOf(
+                                          context,
+                                          const Duration(milliseconds: 220),
+                                        ),
+                                        curve: PulseMotion.smooth,
+                                        child: RepaintBoundary(
+                                          child: DecoratedBox(
+                                            key: const ValueKey('dock_indicator'),
+                                            decoration: BoxDecoration(
+                                              color: isDark
+                                                  ? const Color(0xff263e62)
+                                                  : const Color(0xffe1eeff),
+                                              borderRadius: BorderRadius.circular(24),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1747,7 +1750,9 @@ Future<T?> showPulseSheet<T>({required BuildContext context, required WidgetBuil
     isScrollControlled: true,
     useSafeArea: true,
     builder: (ctx) => Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+      padding: EdgeInsets.only(
+        bottom: math.max(MediaQuery.viewInsetsOf(ctx).bottom, MediaQuery.viewPaddingOf(ctx).bottom),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

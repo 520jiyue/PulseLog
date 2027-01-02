@@ -2,10 +2,12 @@ import '../models/meal_time.dart';
 import '../../../core/widgets/record_time.dart';
 import '../../../core/widgets/action_motion.dart';
 
+import 'dart:isolate';
 import 'dart:typed_data';
 
+import '../../../core/vault/attachment_vault.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/database/app_database.dart';
@@ -14,65 +16,35 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/pulse_ui.dart';
 import '../../daily_habits/daily_habits_repository.dart';
 import '../../workouts_sleep/sleep_workout_models.dart';
+import '../../workouts_sleep/workout_editor.dart';
 import '../models/agent_models.dart';
 import '../services/action_draft_parser.dart';
 import '../services/agent_controller.dart';
 import 'ai_settings_screen.dart';
 import 'meal_capture_card.dart';
+import 'agent_topics.dart';
 
-enum AgentLaunchAction { none, cameraMeal, galleryMeal }
-
-/// 打开 Muse 式全屏圆角 AI 助手对话抽屉（供饮食拍照等快捷入口调用）。
-Future<void> showAgentSheet(
-  BuildContext context, {
-  AgentLaunchAction initialAction = AgentLaunchAction.none,
-}) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: PulseColors.canvasOf(context),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
-    builder: (_) =>
-        FractionallySizedBox(heightFactor: 0.92, child: AgentSheet(initialAction: initialAction)),
-  );
-}
-
-/// AI 助手主页与弹层复用视图。
-/// 当 [embeddedInShell] 为 true 时，底部输入栏由主框架 `SplitMorphBottomDock` 统一承载，
-/// 彻底告别「输入栏 + Tab 栏」双胶囊堆叠！
+/// 首页和对话共用底部输入栏，示例、餐食卡与输入栏操作同一份草稿。
 class AgentSheet extends ConsumerStatefulWidget {
   const AgentSheet({
     super.key,
-    this.initialAction = AgentLaunchAction.none,
-    this.embeddedInShell = false,
-    this.composer,
-    this.onOpenHabit,
-    this.externalPendingImage,
-    this.onClearExternalImage,
-    this.onPickCamera,
-    this.onPickGallery,
+    required this.composer,
+    required this.onOpenHabit,
+    required this.onPickCamera,
+    required this.onPickGallery,
   });
 
-  final AgentLaunchAction initialAction;
-  final bool embeddedInShell;
-  final TextEditingController? composer;
-
-  /// 直接打开喝水、饮食、睡眠或运动分栏。
-  final ValueChanged<int>? onOpenHabit;
-  final Uint8List? externalPendingImage;
-  final VoidCallback? onClearExternalImage;
-  final VoidCallback? onPickCamera;
-  final VoidCallback? onPickGallery;
+  final TextEditingController composer;
+  final ValueChanged<int> onOpenHabit;
+  final VoidCallback onPickCamera;
+  final VoidCallback onPickGallery;
 
   @override
   ConsumerState<AgentSheet> createState() => _AgentSheetState();
 }
 
 class _AgentSheetState extends ConsumerState<AgentSheet> {
-  late final _textCtrl = widget.composer ?? TextEditingController();
+  TextEditingController get _textCtrl => widget.composer;
   String? _lastExample;
   void _useExample(String example) {
     final current = _textCtrl.text;
@@ -87,106 +59,82 @@ class _AgentSheetState extends ConsumerState<AgentSheet> {
   }
 
   final _scrollCtrl = ScrollController();
-  final _picker = ImagePicker();
+  final _lastAnswer = GlobalKey();
+  String? _visibleTail;
+  void _followTail(List<AgentMessage> messages) {
+    final tail = messages.lastOrNull;
+    if (tail == null) {
+      _visibleTail = null;
+      return;
+    }
+    if (tail.id == _visibleTail) return;
+    _visibleTail = tail.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients || _visibleTail != tail.id) return;
+      if (tail.role == 'user') {
+        _scrollCtrl.jumpTo(0);
+      } else if (_scrollCtrl.offset < 80) {
+        final ctx = _lastAnswer.currentContext;
+        if (ctx != null && (ctx.size?.height ?? 0) > _scrollCtrl.position.viewportDimension - 24) {
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 1,
+            duration: PulseMotion.normal,
+            curve: PulseMotion.smooth,
+          );
+        }
+      }
+    });
+  }
 
-  Uint8List? _pendingImage;
-  bool _handledInitial = false;
+  Future<void> _history() async {
+    final controller = ref.read(agentControllerProvider.notifier);
+    final rows = await controller.conversations();
+    if (!mounted) return;
+    final current = ref.read(agentControllerProvider).conversationId;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: SectionTitle(title: '最近对话'),
+            ),
+            for (final row in rows)
+              ListTile(
+                leading: Icon(
+                  Icons.chat_bubble_outline_rounded,
+                  color: PulseColors.mutedOf(context),
+                ),
+                title: Text(row.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                selected: current == row.id,
+                trailing: current == row.id ? const Icon(Icons.check_rounded) : null,
+                onTap: () => Navigator.pop(context, row.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null || current == choice) return;
+    await ref.read(agentControllerProvider.notifier).resume(choice);
+  }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await ref.read(agentControllerProvider.notifier).ensureConversation();
-      if (!mounted || _handledInitial) return;
-      _handledInitial = true;
-      if (widget.initialAction == AgentLaunchAction.cameraMeal) {
-        await _pickImage(ImageSource.camera);
-      } else if (widget.initialAction == AgentLaunchAction.galleryMeal) {
-        await _pickImage(ImageSource.gallery);
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(agentControllerProvider.notifier).ensureConversation();
     });
   }
 
   @override
   void dispose() {
-    if (widget.composer == null) _textCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
-  }
-
-  Future<void> _pickImage(ImageSource source) async {
-    if (widget.embeddedInShell) {
-      if (source == ImageSource.camera) {
-        widget.onPickCamera?.call();
-      } else {
-        widget.onPickGallery?.call();
-      }
-      return;
-    }
-    try {
-      final file = await _picker.pickImage(
-        source: source,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 80,
-      );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      if (!mounted) return;
-      setState(() => _pendingImage = bytes);
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('获取图片失败：$e')));
-    }
-  }
-
-  Future<void> _send() async {
-    if (ref.read(agentControllerProvider).sending) return;
-    final text = _textCtrl.text.trim();
-    final img = _pendingImage ?? widget.externalPendingImage;
-    if (text.isEmpty && img == null) return;
-
-    final config = await ref.read(aiConfigFutureProvider.future);
-    if (!mounted) return;
-    if (!config.isConfigured) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 4),
-            behavior: SnackBarBehavior.floating,
-            content: const Text('请先配置 AI 模型密钥，你的内容和照片已保留'),
-            action: SnackBarAction(label: '去配置', onPressed: _openSettings),
-          ),
-        );
-      return;
-    }
-
-    _textCtrl.clear();
-    setState(() => _pendingImage = null);
-    widget.onClearExternalImage?.call();
-
-    await ref.read(agentControllerProvider.notifier).sendMessage(text: text, imageBytes: img);
-    if (!mounted) return;
-    if (ref.read(agentControllerProvider).error != null) {
-      if (_textCtrl.text.isEmpty) _textCtrl.text = text;
-      if (img != null) setState(() => _pendingImage ??= img);
-    }
-    if (_scrollCtrl.hasClients) {
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      if (_scrollCtrl.hasClients) {
-        _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
-          duration: PulseMotion.normal,
-          curve: PulseMotion.smooth,
-        );
-      }
-    }
-  }
-
-  void _clearPhoto() {
-    setState(() => _pendingImage = null);
-    widget.onClearExternalImage?.call();
   }
 
   void _openSettings() {
@@ -197,331 +145,188 @@ class _AgentSheetState extends ConsumerState<AgentSheet> {
   Widget build(BuildContext context) {
     final session = ref.watch(agentControllerProvider);
     final config = ref.watch(aiConfigFutureProvider).value ?? const AiConfig();
-    final messages = session.conversationId == null
+    final id = session.conversationId;
+    final limit = id == null ? 0 : ref.watch(messageWindowProvider(id));
+    final rows = id == null
         ? const <AgentMessage>[]
-        : (ref.watch(agentSessionMessagesProvider(session.conversationId!)).value ??
-              const <AgentMessage>[]);
+        : ref.watch(agentSessionMessagesProvider(id)).value ?? const <AgentMessage>[];
+    final hasEarlier = rows.length > limit;
+    final messages = hasEarlier ? rows.sublist(rows.length - limit) : rows;
 
+    _followTail(messages);
     final ink = PulseColors.inkOf(context);
     final muted = PulseColors.mutedOf(context);
-    final embedded = widget.embeddedInShell;
-    final previewImage = _pendingImage ?? widget.externalPendingImage;
-    final keyboardBottom = embedded ? MediaQuery.viewInsetsOf(context).bottom : 0.0;
-    final dockReserve = embedded ? 96.0 + keyboardBottom : 18.0;
-
     final actions = <Widget>[
+      if (config.isConfigured)
+        IconButton(
+          tooltip: '最近对话',
+          icon: const Icon(Icons.history_rounded, size: 21),
+          onPressed: session.sending ? null : _history,
+        ),
       if (messages.isNotEmpty || session.error != null)
         IconButton(
           tooltip: '新建对话',
           icon: const Icon(Icons.add_comment_outlined, size: 20),
-          onPressed: () => ref.read(agentControllerProvider.notifier).startNewConversation(),
+          onPressed: session.sending
+              ? null
+              : () => ref.read(agentControllerProvider.notifier).startNewConversation(),
         ),
       if (config.isConfigured)
         IconButton(
           tooltip: 'AI 设置',
           icon: const Icon(Icons.tune_rounded, size: 21),
           onPressed: _openSettings,
-        )
-      else
-        TextButton.icon(
-          onPressed: _openSettings,
-          icon: const Icon(Icons.tune_rounded, size: 19),
-          label: const Text('配置 AI'),
         ),
     ];
-    final body = Column(
-      children: [
-        if (!embedded) ...[
-          const SizedBox(height: 10),
-          Container(
-            width: 38,
-            height: 4,
-            decoration: BoxDecoration(
-              color: PulseColors.hairlineOf(context),
-              borderRadius: BorderRadius.circular(999),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 10, 10),
-            child: Row(
+    // 主内容区（欢迎态 / 对话流）
+    final content = Expanded(
+      child: messages.isEmpty && !session.sending
+          ? ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 8),
               children: [
-                const SolidIconBadge(
-                  icon: Icons.auto_awesome_rounded,
-                  startColor: PulseColors.sleep,
-                  endColor: PulseColors.water,
-                  size: 34,
-                  iconSize: 18,
-                  radius: 11,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'AI 助手',
-                        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: ink),
-                      ),
-                      if (config.isConfigured)
-                        Text(
-                          config.modelName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: muted),
-                        ),
-                    ],
-                  ),
-                ),
-                ...actions,
+                AgentTopics(onPick: _useExample),
+                const SizedBox(height: 16),
+                MealCaptureCard(camera: widget.onPickCamera, gallery: widget.onPickGallery),
               ],
-            ),
-          ),
-          Divider(height: 1, color: PulseColors.hairlineOf(context)),
-        ] else ...[
-          // 首页概览
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 10, 10),
-            child: Row(
-              children: [
-                Text(
-                  '助手',
-                  style: TextStyle(
-                    fontSize: 32,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -1.0,
-                    color: ink,
-                  ),
-                ),
-
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    config.isConfigured ? config.modelName : '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: muted, fontSize: 13),
-                  ),
-                ),
-                ...actions,
-              ],
-            ),
-          ),
-          if (keyboardBottom == 0 && messages.isEmpty && previewImage == null)
-            _AssistantOverview(onOpenHabit: widget.onOpenHabit),
-          const SizedBox(height: 8),
-        ],
-
-        // 内联错误提示条（避免控制器错误被静默吞掉）
-        if (session.error != null && session.error!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
-            child: PulseNoticeBanner(
-              icon: Icons.error_outline_rounded,
-              tone: PulseNoticeTone.error,
-              message: session.error!,
-              actionLabel: !config.isConfigured ? '去配置' : null,
-              onAction: !config.isConfigured ? _openSettings : null,
-            ),
-          ),
-
-        // 主内容区（欢迎态 / 对话流）
-        Expanded(
-          child: messages.isEmpty
-              ? ListView(
-                  padding: EdgeInsets.fromLTRB(18, 8, 18, dockReserve),
-                  children: [
-                    if (previewImage == null) ...[
-                      MealCaptureCard(
-                        camera: () => _pickImage(ImageSource.camera),
-                        gallery: () => _pickImage(ImageSource.gallery),
-                      ),
-                      const SizedBox(height: 20),
-                      const SectionTitle(title: '试着这样说'),
-                      GroupedListCard(
-                        dividerIndent: 52,
-                        children: [
-                          for (final (icon, color, example) in const [
-                            (Icons.water_drop_rounded, PulseColors.water, '我刚喝了 350 ml 温水'),
-                            (
-                              Icons.directions_run_rounded,
-                              PulseColors.workout,
-                              '今天跑步 5 公里，用时 32 分钟',
-                            ),
-                            (Icons.insights_rounded, PulseColors.sleep, '帮我回顾最近 7 天的生活记录'),
-                          ])
-                            InkWell(
-                              onTap: () => _useExample(example),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-                                child: Row(
-                                  children: [
-                                    Icon(icon, color: color, size: 22),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Text(
-                                        example,
-                                        style: TextStyle(
-                                          color: ink,
-                                          fontSize: 14.5,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Icon(Icons.south_east_rounded, size: 17, color: muted),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ] else
-                      Column(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(22),
-                            child: Image.memory(
-                              previewImage,
-                              width: double.infinity,
-                              height: 226,
-                              fit: BoxFit.contain,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          Text('可以补充吃饭的日期或餐次', style: TextStyle(color: muted)),
-                          TextButton.icon(
-                            onPressed: _clearPhoto,
-                            icon: const Icon(Icons.close_rounded, size: 18),
-                            label: const Text('移除照片'),
-                          ),
-                        ],
-                      ),
-                  ],
-                )
-              : ListView.builder(
+            )
+          : TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: 1),
+              duration: PulseMotion.durationOf(context, PulseMotion.fast),
+              builder: (context, opacity, child) => Opacity(opacity: opacity, child: child),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ListView.builder(
+                  // Only measure the whole conversation while it comfortably fits.
+                  shrinkWrap:
+                      messages.length <= 8 &&
+                      messages.fold<int>(0, (n, m) => n + m.content.length) < 480,
+                  findChildIndexCallback: (key) {
+                    if (key is! ValueKey<String>) return null;
+                    final i = messages.indexWhere((m) => m.id == key.value);
+                    return i < 0 ? null : messages.length - 1 - i + (session.sending ? 1 : 0);
+                  },
+                  key: ValueKey(session.conversationId),
                   controller: _scrollCtrl,
-                  padding: EdgeInsets.fromLTRB(16, 12, 16, dockReserve),
-                  itemCount: messages.length + (session.sending ? 1 : 0),
+                  reverse: true,
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  itemCount: messages.length + (session.sending ? 1 : 0) + (hasEarlier ? 1 : 0),
                   itemBuilder: (context, idx) {
-                    if (idx == messages.length) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 10),
+                    if (idx == 0 && session.sending) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
                         child: Row(
                           children: [
-                            Icon(Icons.auto_awesome_rounded, color: PulseColors.sleep, size: 20),
-                            SizedBox(width: 8),
-                            ActivityIcon(Activity.thinking, color: PulseColors.water),
+                            const Icon(
+                              Icons.auto_awesome_rounded,
+                              color: PulseColors.sleep,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              session.progress ?? '正在思考',
+                              style: TextStyle(fontSize: 13, color: muted),
+                            ),
+                            const SizedBox(width: 8),
+                            const ActivityIcon(Activity.thinking, color: PulseColors.water),
                           ],
                         ),
                       );
                     }
-                    return _MessageBubble(message: messages[idx]);
+                    if (hasEarlier && idx == messages.length + (session.sending ? 1 : 0)) {
+                      return Center(
+                        child: TextButton.icon(
+                          onPressed: () =>
+                              ref.read(messageWindowProvider(id!).notifier).loadEarlier(),
+                          icon: const Icon(Icons.history_rounded, size: 18),
+                          label: const Text('更早的消息'),
+                        ),
+                      );
+                    }
+                    final message = messages[messages.length - 1 - idx + (session.sending ? 1 : 0)];
+                    return _MessageBubble(
+                      key: idx == 0 && message.role == 'assistant'
+                          ? _lastAnswer
+                          : ValueKey(message.id),
+                      message: message,
+                    );
                   },
                 ),
-        ),
-
-        // 待发送图片预览（紧贴底部底座上方，兼容软键盘高度）
-        if (previewImage != null && messages.isNotEmpty)
-          Container(
-            padding: EdgeInsets.fromLTRB(18, 6, 18, embedded ? (90 + keyboardBottom) : 4),
-            alignment: Alignment.centerLeft,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.memory(previewImage, width: 68, height: 68, fit: BoxFit.cover),
-                ),
-                Positioned(
-                  right: -6,
-                  top: -6,
-                  child: GestureDetector(
-                    onTap: _clearPhoto,
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(
-                        color: PulseColors.lightInk,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.close_rounded, size: 13, color: Colors.white),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-        // 仅弹层模式渲染自有底部输入栏；主页模式由 SplitMorphBottomDock 统一承载
-        if (!embedded)
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-            decoration: BoxDecoration(
-              color: PulseColors.surfaceOf(context),
-              border: Border(top: BorderSide(color: PulseColors.hairlineOf(context))),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Row(
-                children: [
-                  if (messages.isNotEmpty || previewImage != null) ...[
-                    IconButton(
-                      tooltip: '拍照',
-                      icon: const Icon(Icons.camera_alt_outlined),
-                      onPressed: session.sending ? null : () => _pickImage(ImageSource.camera),
-                    ),
-                    IconButton(
-                      tooltip: '相册',
-                      icon: const Icon(Icons.photo_outlined),
-                      onPressed: session.sending ? null : () => _pickImage(ImageSource.gallery),
-                    ),
-                  ],
-                  Expanded(
-                    child: TextField(
-                      controller: _textCtrl,
-                      minLines: 1,
-                      maxLines: 3,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                      decoration: const InputDecoration(
-                        hintText: '想记录什么？',
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  PulsePressable(
-                    onTap: session.sending ? null : _send,
-                    pressedScale: 0.9,
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(colors: [PulseColors.sleep, PulseColors.water]),
-                      ),
-                      child: const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 20),
-                    ),
-                  ),
-                ],
               ),
             ),
-          ),
-      ],
     );
+    final overview = _AssistantOverview(onOpenHabit: widget.onOpenHabit);
+    // HomeShell 的 Scaffold 已将底栏及键盘的实际高度计入底部安全区。
+    return SafeArea(
+      child: LayoutBuilder(
+        builder: (context, space) {
+          return Column(
+            children: [
+              if (space.maxHeight >= 168)
+                // 首页概览
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 12, 10, 10),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Row(
+                      children: [
+                        Text(
+                          '助手',
+                          style: TextStyle(
+                            fontSize: 32,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -1.0,
+                            color: ink,
+                          ),
+                        ),
 
-    if (!embedded) {
-      return Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: body,
-      );
-    }
-    return Scaffold(body: SafeArea(bottom: false, child: body));
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            config.isConfigured ? config.modelName : '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: muted, fontSize: 13),
+                          ),
+                        ),
+                        ...actions,
+                      ],
+                    ),
+                  ),
+                ),
+              if (space.maxHeight >= 300) overview,
+              const SizedBox(height: 8),
+
+              // 内联错误提示条（避免控制器错误被静默吞掉）
+              if (session.error != null && session.error!.isNotEmpty)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: space.maxHeight * .32),
+                  child: SingleChildScrollView(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                      child: PulseNoticeBanner(
+                        icon: Icons.error_outline_rounded,
+                        tone: PulseNoticeTone.error,
+                        message: session.error!,
+                        actionLabel: !config.isConfigured ? '去配置' : null,
+                        onAction: !config.isConfigured ? _openSettings : null,
+                      ),
+                    ),
+                  ),
+                ),
+
+              content,
+            ],
+          );
+        },
+      ),
+    );
   }
 }
 
 class _MessageBubble extends ConsumerWidget {
-  const _MessageBubble({required this.message});
+  const _MessageBubble({super.key, required this.message});
 
   final AgentMessage message;
 
@@ -529,7 +334,6 @@ class _MessageBubble extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isUser = message.role == 'user';
     final drafts = ActionDraftParser.decodeDrafts(message.draftsJson);
-    final ink = PulseColors.inkOf(context);
     final muted = PulseColors.mutedOf(context);
 
     return Padding(
@@ -543,7 +347,9 @@ class _MessageBubble extends ConsumerWidget {
               child: _EncryptedBlobThumb(blobId: message.imageBlobId!),
             ),
           Container(
-            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.8),
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * (isUser ? 0.80 : 0.92),
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: isUser
@@ -554,10 +360,12 @@ class _MessageBubble extends ConsumerWidget {
                   ? null
                   : Border.all(color: PulseColors.hairlineOf(context), width: 0.7),
             ),
-            child: Text(
-              message.content,
-              style: TextStyle(fontSize: 14.5, height: 1.45, color: isUser ? Colors.white : ink),
-            ),
+            child: isUser
+                ? SelectableText(
+                    message.content,
+                    style: const TextStyle(fontSize: 14.5, height: 1.45, color: Colors.white),
+                  )
+                : AgentAnswer(message.content),
           ),
           if (drafts.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -578,43 +386,42 @@ class _MessageBubble extends ConsumerWidget {
   }
 }
 
+// A progress update or keyboard resize must not read and decrypt a photo again.
+Future<Uint8List> _readMealPhoto(AttachmentVault vault, String path) =>
+    Isolate.run(() => vault.readBytes(path));
+
+final _mealPhotoProvider = FutureProvider.autoDispose.family<Uint8List?, String>((ref, id) async {
+  final boot = ref.watch(appBootstrapProvider).value;
+  if (boot == null) return null;
+  final row = await (boot.database.select(
+    boot.database.blobs,
+  )..where((t) => t.id.equals(id))).getSingleOrNull();
+  if (row == null || !ref.mounted) return null;
+  return _readMealPhoto(boot.vault, row.vaultRelPath);
+});
+
 class _EncryptedBlobThumb extends ConsumerWidget {
   const _EncryptedBlobThumb({required this.blobId});
 
   final String blobId;
 
-  Future<Uint8List?> _loadBytes(WidgetRef ref) async {
-    final boot = ref.read(appBootstrapProvider).value;
-    if (boot == null) return null;
-    final row = await (boot.database.select(
-      boot.database.blobs,
-    )..where((t) => t.id.equals(blobId))).getSingleOrNull();
-    if (row == null) return null;
-    return boot.vault.readBytes(row.vaultRelPath);
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return FutureBuilder<Uint8List?>(
-      future: _loadBytes(ref),
-      builder: (context, snap) {
-        final data = snap.data;
-        if (data == null) {
-          return Container(
-            width: 120,
-            height: 90,
-            decoration: BoxDecoration(
-              color: PulseColors.sunkenOf(context),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(Icons.photo_rounded, color: Colors.grey),
-          );
-        }
-        return ClipRRect(
+    final data = ref.watch(_mealPhotoProvider(blobId)).value;
+    if (data == null) {
+      return Container(
+        width: 150,
+        height: 112,
+        decoration: BoxDecoration(
+          color: PulseColors.sunkenOf(context),
           borderRadius: BorderRadius.circular(14),
-          child: Image.memory(data, width: 150, height: 112, fit: BoxFit.cover),
-        );
-      },
+        ),
+        child: const Icon(Icons.photo_rounded, color: Colors.grey),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Image.memory(data, width: 150, height: 112, cacheWidth: 420, fit: BoxFit.cover),
     );
   }
 }
@@ -841,7 +648,7 @@ class _DraftActionCard extends ConsumerWidget {
         '确认后写入今日喝水打卡',
       ),
       WorkoutDraftAction w => (
-        Icons.directions_run_rounded,
+        WorkoutActivityType.fromCode(w.activityType).icon,
         PulseColors.workout,
         PulseColors.workoutLight,
         '运动草稿',
@@ -849,6 +656,8 @@ class _DraftActionCard extends ConsumerWidget {
         [
           if (w.distanceMeters != null) '${(w.distanceMeters! / 1000).toStringAsFixed(2)} km',
           if (w.caloriesKcal != null) '${w.caloriesKcal!.round()} kcal',
+          if (w.avgHr != null || w.maxHr != null) '${workoutHeartLabel(w.avgHr, w.maxHr)} bpm',
+          if (w.note.isNotEmpty) w.note,
         ].join(' · '),
       ),
       VitalDraftAction v => (
@@ -950,6 +759,17 @@ class _DraftActionCard extends ConsumerWidget {
                       .discardDraft(messageId: messageId, draftId: envelope.id),
                   child: const Text('忽略'),
                 ),
+                if (action is WorkoutDraftAction)
+                  TextButton(
+                    onPressed: () => showWorkoutEditor(
+                      context,
+                      draft: action,
+                      confirm: (value) => ref
+                          .read(agentControllerProvider.notifier)
+                          .confirmDraft(messageId: messageId, draftId: envelope.id, action: value),
+                    ),
+                    child: const Text('编辑'),
+                  ),
                 if (action is MealDraftAction)
                   TextButton(
                     onPressed: () => _editMeal(context, ref, action),

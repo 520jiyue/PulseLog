@@ -105,45 +105,77 @@ class SleepWorkoutRepository {
     double? maxHr,
     String note = '',
     String? externalId,
+    WorkoutRecord? replacing,
   }) async {
     if (durationSeconds <= 0) {
       throw ArgumentError.value(durationSeconds, 'durationSeconds', '运动时长必须大于 0');
     }
 
     return _db.transaction(() async {
-      final id = _uuid.v4();
+      final id = replacing?.id ?? _uuid.v4();
       final now = _db.nowMs();
       final deviceId = await _db.getOrCreateDeviceId();
       final startMs = startAt.toUtc().millisecondsSinceEpoch;
       final endMs = startMs + durationSeconds * 1000;
 
-      await _db
-          .into(_db.workoutRecords)
-          .insert(
-            WorkoutRecordsCompanion.insert(
-              id: id,
-              profileId: profileId,
-              sourceId: sourceId,
-              activityType: activityType.code,
-              startAt: startMs,
-              endAt: Value(endMs),
-              tzOffsetMinutes: tzOffsetMinutes,
-              durationSeconds: durationSeconds,
-              distanceMeters: Value(distanceMeters),
-              caloriesKcal: Value(caloriesKcal),
-              avgHr: Value(avgHr),
-              maxHr: Value(maxHr),
-              note: Value(note.trim()),
-              externalId: Value(externalId),
-              createdAt: now,
-              updatedAt: now,
-              deviceId: deviceId,
-            ),
-          );
+      if (replacing != null) {
+        final changed =
+            await (_db.update(_db.workoutRecords)..where(
+                  (t) =>
+                      t.id.equals(id) &
+                      t.profileId.equals(profileId) &
+                      t.sourceId.equals(sourceId) &
+                      t.externalId.isNull() &
+                      t.deletedAt.isNull() &
+                      t.updatedAt.equals(replacing.updatedAt),
+                ))
+                .write(
+                  WorkoutRecordsCompanion(
+                    activityType: Value(activityType.code),
+                    startAt: Value(startMs),
+                    endAt: Value(endMs),
+                    tzOffsetMinutes: Value(tzOffsetMinutes),
+                    durationSeconds: Value(durationSeconds),
+                    distanceMeters: Value(distanceMeters),
+                    caloriesKcal: Value(caloriesKcal),
+                    avgHr: Value(avgHr),
+                    maxHr: Value(maxHr),
+                    note: Value(note.trim()),
+                    updatedAt: Value(now),
+                    deviceId: Value(deviceId),
+                  ),
+                );
+        if (changed != 1) throw StateError('运动记录已变化，请重新打开');
+      } else {
+        await _db
+            .into(_db.workoutRecords)
+            .insert(
+              WorkoutRecordsCompanion.insert(
+                id: id,
+                profileId: profileId,
+                sourceId: sourceId,
+                activityType: activityType.code,
+                startAt: startMs,
+                endAt: Value(endMs),
+                tzOffsetMinutes: tzOffsetMinutes,
+                durationSeconds: durationSeconds,
+                distanceMeters: Value(distanceMeters),
+                caloriesKcal: Value(caloriesKcal),
+                avgHr: Value(avgHr),
+                maxHr: Value(maxHr),
+                note: Value(note.trim()),
+                externalId: Value(externalId),
+                createdAt: now,
+                updatedAt: now,
+                deviceId: deviceId,
+              ),
+            );
+      }
       await _db.enqueueOutbox(
         entityTable: 'workout_records',
         entityId: id,
         operation: SyncOperation.upsert,
+        baseVersion: replacing?.syncVersion ?? 0,
         payload: {
           'id': id,
           'profile_id': profileId,
@@ -159,9 +191,9 @@ class SleepWorkoutRepository {
           'max_hr': maxHr,
           'note': note.trim(),
           'external_id': externalId,
-          'created_at': now,
+          'created_at': replacing?.createdAt ?? now,
           'updated_at': now,
-          'sync_version': 0,
+          'sync_version': replacing?.syncVersion ?? 0,
           'device_id': deviceId,
         },
       );

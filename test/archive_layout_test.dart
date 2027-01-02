@@ -115,6 +115,14 @@ void main() {
     expect(first.left - tabs.left, 6);
     expect(tabs.right, 360 - 18);
     await t.tap(find.text('档案'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 80));
+    expect(t.getRect(indicator).left, greaterThan(first.left));
+    expect(t.getRect(indicator).right, lessThan(tabs.right - 6));
+    await t.tap(find.text('生活'));
+    await t.pumpAndSettle();
+    expect(t.getRect(indicator).center.dx, closeTo(t.getCenter(find.text('生活')).dx, .01));
+    await t.tap(find.text('档案'));
     await t.pumpAndSettle();
     final last = t.getRect(indicator);
     expect(tabs.right - last.right, 6);

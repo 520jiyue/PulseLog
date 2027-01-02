@@ -315,7 +315,7 @@ class _StaggeredRevealState extends State<StaggeredReveal> with SingleTickerProv
   }
 }
 
-/// 带淡入与微上移过渡的保活 Tab 容器（闲置页自动 Offstage，零额外 GPU 合成开销）。
+/// 仅挂载访问过的分区。切换反馈由底栏和各页卡片提供，整页保持静止。
 class AnimatedTabStack extends StatefulWidget {
   const AnimatedTabStack({super.key, required this.index, required this.children});
 
@@ -326,48 +326,17 @@ class AnimatedTabStack extends StatefulWidget {
   State<AnimatedTabStack> createState() => _AnimatedTabStackState();
 }
 
-class _AnimatedTabStackState extends State<AnimatedTabStack> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late int _currentIndex;
-  final _visited = <int>{};
-
-  @override
-  void initState() {
-    super.initState();
-    _currentIndex = widget.index;
-    _visited.add(_currentIndex);
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-      value: 1.0,
-    );
-  }
+class _AnimatedTabStackState extends State<AnimatedTabStack> {
+  late final _visited = <int>{widget.index};
 
   @override
   void didUpdateWidget(covariant AnimatedTabStack oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.index != oldWidget.index) {
-      _currentIndex = widget.index;
-      _visited.add(_currentIndex);
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _ctrl.value = 1.0;
-      } else {
-        _ctrl.forward(from: 0.0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
+    _visited.add(widget.index);
   }
 
   @override
   Widget build(BuildContext context) {
-    final curved = _ctrl.drive(CurveTween(curve: PulseMotion.smooth));
-    final fade = Tween<double>(begin: .78, end: 1).animate(curved);
-    final position = Tween(begin: const Offset(0, .009), end: Offset.zero).animate(curved);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -376,18 +345,10 @@ class _AnimatedTabStackState extends State<AnimatedTabStack> with SingleTickerPr
             const SizedBox.shrink()
           else
             Offstage(
-              offstage: i != _currentIndex,
+              offstage: i != widget.index,
               child: TickerMode(
-                enabled: i == _currentIndex,
-                child: FadeTransition(
-                  opacity: i == _currentIndex ? fade : kAlwaysCompleteAnimation,
-                  child: SlideTransition(
-                    position: i == _currentIndex
-                        ? position
-                        : const AlwaysStoppedAnimation<Offset>(Offset.zero),
-                    child: RepaintBoundary(child: widget.children[i]),
-                  ),
-                ),
+                enabled: i == widget.index,
+                child: RepaintBoundary(child: widget.children[i]),
               ),
             ),
       ],
@@ -395,32 +356,20 @@ class _AnimatedTabStackState extends State<AnimatedTabStack> with SingleTickerPr
   }
 }
 
-/// 现代感页面推入转场（轻盈右滑入 + 柔淡入）。
-class PulsePageRoute<T> extends PageRouteBuilder<T> {
-  PulsePageRoute({required WidgetBuilder builder, super.settings})
-    : super(
-        transitionDuration: const Duration(milliseconds: 300),
-        reverseTransitionDuration: const Duration(milliseconds: 240),
-        pageBuilder: (context, animation, secondaryAnimation) => builder(context),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          if (MediaQuery.disableAnimationsOf(context)) return child;
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: PulseMotion.smooth,
-            reverseCurve: Curves.easeInCubic,
-          );
-          return FadeTransition(
-            opacity: Tween<double>(begin: 0.4, end: 1.0).animate(curved),
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0.08, 0),
-                end: Offset.zero,
-              ).animate(curved),
-              child: child,
-            ),
-          );
-        },
-      );
+/// Use Flutter's platform transitions so Android predictive back and the
+/// iOS edge gesture can drive the page animation interactively.
+class PulsePageRoute<T> extends MaterialPageRoute<T> {
+  PulsePageRoute({required super.builder, super.settings});
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return super.buildTransitions(context, animation, secondaryAnimation, child);
+  }
 }
 
 /// 复用型渐变主题 Hero 卡（带柔光装饰球、胶囊标签、右侧可选圆环/徽章）。

@@ -1,4 +1,5 @@
 import 'meal_time.dart';
+import '../../workouts_sleep/sleep_workout_models.dart';
 
 /// AI 服务协议类型。
 enum AiProviderKind {
@@ -16,21 +17,13 @@ enum AiProviderKind {
   );
 }
 
-/// 常用 OpenAI 兼容端点预设（方便用户一键填入 Base URL 与视觉模型名）。
+/// 服务预设只提供地址，模型从当前账号获取。
 class AiPreset {
-  const AiPreset({
-    required this.id,
-    required this.label,
-    required this.baseUrl,
-    required this.modelName,
-    required this.hint,
-  });
+  const AiPreset({required this.id, required this.label, required this.baseUrl});
 
   final String id;
   final String label;
   final String baseUrl;
-  final String modelName;
-  final String hint;
 }
 
 const kAiPresets = <AiPreset>[
@@ -38,51 +31,13 @@ const kAiPresets = <AiPreset>[
     id: 'gemini_compat',
     label: 'Gemini 兼容',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    modelName: 'gemini-2.5-flash',
-    hint: '多模态识图快且准确',
   ),
-  AiPreset(
-    id: 'openai',
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    modelName: 'gpt-4o-mini',
-    hint: '官方 gpt-4o / gpt-4o-mini',
-  ),
-  AiPreset(
-    id: 'deepseek',
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    modelName: 'deepseek-chat',
-    hint: '文字记账与复盘快且便宜（官方暂不支持拍照识图）',
-  ),
-  AiPreset(
-    id: 'qwen',
-    label: '通义千问',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    modelName: 'qwen-vl-plus',
-    hint: '国内直连友好，支持餐食识图',
-  ),
-  AiPreset(
-    id: 'siliconflow',
-    label: '硅基流动',
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    modelName: 'Qwen/Qwen2.5-VL-72B-Instruct',
-    hint: '开源视觉模型高性价比',
-  ),
-  AiPreset(
-    id: 'openrouter',
-    label: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    modelName: 'google/gemini-2.5-flash',
-    hint: '统一路由多家模型',
-  ),
-  AiPreset(
-    id: 'ollama',
-    label: '本地 Ollama',
-    baseUrl: 'http://10.0.2.2:11434/v1',
-    modelName: 'llava',
-    hint: '模拟器访问宿主机本地模型',
-  ),
+  AiPreset(id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1'),
+  AiPreset(id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1'),
+  AiPreset(id: 'qwen', label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1'),
+  AiPreset(id: 'siliconflow', label: '硅基流动', baseUrl: 'https://api.siliconflow.cn/v1'),
+  AiPreset(id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1'),
+  AiPreset(id: 'ollama', label: '本地 Ollama', baseUrl: 'http://10.0.2.2:11434/v1'),
 ];
 
 /// 用户 BYOK AI 配置（API Key 仅存系统密钥库）。
@@ -103,16 +58,17 @@ class AiConfig {
   final bool saveMealPhotos;
   final bool shareDailySummary;
 
-  bool get isConfigured {
-    if (baseUrl.trim().isEmpty || modelName.trim().isEmpty) return false;
-    final lower = baseUrl.toLowerCase();
-    final isLocal =
-        lower.contains('://localhost') ||
-        lower.contains('://127.0.0.1') ||
-        lower.contains('://10.0.2.2');
-    if (isLocal) return true;
-    return apiKey.trim().isNotEmpty;
-  }
+  bool get isLocal => const {
+    'localhost',
+    '127.0.0.1',
+    '10.0.2.2',
+    '::1',
+  }.contains(Uri.tryParse(baseUrl.trim())?.host.toLowerCase());
+
+  bool get isConfigured =>
+      baseUrl.trim().isNotEmpty &&
+      modelName.trim().isNotEmpty &&
+      (isLocal || apiKey.trim().isNotEmpty);
 
   AiConfig copyWith({
     AiProviderKind? provider,
@@ -201,13 +157,18 @@ sealed class AgentDraftAction {
       case 'workout':
         final mins = _toInt(map['duration_minutes']);
         if (mins == null || mins <= 0 || mins > 1440) return null;
-        return WorkoutDraftAction(
-          activityType: map['activity_type']?.toString().trim() ?? 'running',
+        final raw = map['activity_type']?.toString().trim() ?? '';
+        final type = WorkoutActivityType.codes[raw] ?? WorkoutActivityType.detect(raw);
+        final draft = WorkoutDraftAction(
+          activityType: type.code,
           durationMinutes: mins,
           distanceMeters: _toDouble(map['distance_meters']),
           caloriesKcal: _toDouble(map['calories_kcal']),
+          avgHr: _toDouble(map['avg_hr']),
+          maxHr: _toDouble(map['max_hr']),
           note: map['note']?.toString().trim() ?? '',
         );
+        return draft.error == null ? draft : null;
       case 'vital':
         final metric = map['metric_type']?.toString().trim() ?? '';
         final value = _toDouble(map['value']);
@@ -330,6 +291,8 @@ class WorkoutDraftAction extends AgentDraftAction {
   const WorkoutDraftAction({
     required this.activityType,
     required this.durationMinutes,
+    this.avgHr,
+    this.maxHr,
     this.distanceMeters,
     this.caloriesKcal,
     this.note = '',
@@ -337,6 +300,19 @@ class WorkoutDraftAction extends AgentDraftAction {
 
   final String activityType;
   final int durationMinutes;
+  final double? avgHr, maxHr;
+  String? get error {
+    if (durationMinutes < 1 || durationMinutes > 1440) return '时长请填写 1 到 1440 分钟';
+    if ([distanceMeters, caloriesKcal].whereType<double>().any((v) => !v.isFinite || v < 0)) {
+      return '距离和消耗不能为负数';
+    }
+    if ([avgHr, maxHr].whereType<double>().any((v) => !v.isFinite || v <= 0 || v > 300)) {
+      return '请检查心率数值和单位';
+    }
+    if (avgHr != null && maxHr != null && avgHr! > maxHr!) return '最高心率不能低于平均心率';
+    return null;
+  }
+
   final double? distanceMeters;
   final double? caloriesKcal;
   final String note;
@@ -349,6 +325,8 @@ class WorkoutDraftAction extends AgentDraftAction {
     'kind': kind,
     'activity_type': activityType,
     'duration_minutes': durationMinutes,
+    if (avgHr != null) 'avg_hr': avgHr,
+    if (maxHr != null) 'max_hr': maxHr,
     if (distanceMeters != null) 'distance_meters': distanceMeters,
     if (caloriesKcal != null) 'calories_kcal': caloriesKcal,
     if (note.isNotEmpty) 'note': note,

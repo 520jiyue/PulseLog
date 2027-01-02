@@ -153,6 +153,7 @@ class _VitalsTabState extends ConsumerState<_VitalsTab> {
     );
     final displayPoints = downsamplePoints(chartPoints, maxPoints: 60);
     return ListView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(56),
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 130),
       children: [
         PillFilterStrip<VitalMetricKind>(

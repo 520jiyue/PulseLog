@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/database/app_database.dart';
 import '../../core/providers/app_providers.dart';
 import 'sleep_workout_models.dart';
+import 'workout_editor.dart';
 
 /// 睡眠与运动记录页（含周聚合、睡眠分期条、主睡眠/午睡分离）。
 class SleepWorkoutScreen extends ConsumerStatefulWidget {
@@ -149,114 +150,7 @@ class _SleepWorkoutScreenState extends ConsumerState<SleepWorkoutScreen> {
     );
   }
 
-  Future<void> _addWorkout() async {
-    final repo = ref.read(sleepWorkoutRepositoryProvider);
-    final profileId = ref.read(activeProfileIdProvider);
-    final sourceId = ref.read(manualSourceIdProvider);
-    if (repo == null || profileId == null || sourceId == null) return;
-
-    var activity = WorkoutActivityType.running;
-    final minCtrl = TextEditingController(text: '30');
-    final distCtrl = TextEditingController();
-    final calCtrl = TextEditingController();
-    final hrCtrl = TextEditingController();
-    final noteCtrl = TextEditingController();
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('记录运动'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final a in WorkoutActivityType.values.take(6))
-                      ChoiceChip(
-                        label: Text(a.label),
-                        selected: activity == a,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) => setDialogState(() => activity = a),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: minCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '时长（分钟）*'),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: distCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(labelText: '距离 (km)'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: calCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: '消耗 (kcal)'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: hrCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '平均心率 (bpm)'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: noteCtrl,
-                  decoration: const InputDecoration(labelText: '备注'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true) return;
-    final mins = int.tryParse(minCtrl.text.trim()) ?? 0;
-    if (mins <= 0) return;
-    final now = DateTime.now();
-    final distKm = double.tryParse(distCtrl.text.trim());
-    await repo.recordWorkout(
-      profileId: profileId,
-      sourceId: sourceId,
-      activityType: activity,
-      startAt: now.subtract(Duration(minutes: mins)).toUtc(),
-      tzOffsetMinutes: now.timeZoneOffset.inMinutes,
-      durationSeconds: mins * 60,
-      distanceMeters: distKm == null ? null : distKm * 1000,
-      caloriesKcal: double.tryParse(calCtrl.text.trim()),
-      avgHr: double.tryParse(hrCtrl.text.trim()),
-      note: noteCtrl.text,
-    );
-  }
+  Future<void> _addWorkout() => showWorkoutEditor(context);
 
   @override
   Widget build(BuildContext context) {
@@ -380,6 +274,7 @@ class _SleepWorkoutScreenState extends ConsumerState<SleepWorkoutScreen> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Card(
                         child: ListTile(
+                          onTap:()=>showWorkoutDetails(context,ref,w),
                           leading: Icon(
                             WorkoutActivityType.fromCode(w.activityType).icon,
                             color: theme.colorScheme.primary,
@@ -395,7 +290,7 @@ class _SleepWorkoutScreenState extends ConsumerState<SleepWorkoutScreen> {
                                 '${(w.distanceMeters! / 1000).toStringAsFixed(2)} km',
                               if (w.caloriesKcal != null)
                                 '${w.caloriesKcal!.round()} kcal',
-                              if (w.avgHr != null) '${w.avgHr!.round()} bpm',
+                              if (w.avgHr != null || w.maxHr!=null) '${workoutHeartLabel(w.avgHr,w.maxHr)} bpm',
                             ].join(' · '),
                           ),
                           trailing: IconButton(

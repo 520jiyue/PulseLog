@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../wearable_connector.dart';
+import '../../workouts_sleep/sleep_workout_models.dart';
 import '../../workouts_sleep/sleep_metrics.dart';
 import 'xiaomi_auth_client.dart';
 import 'xiaomi_crypto.dart';
@@ -459,6 +460,11 @@ class XiaomiMiFitnessConnector implements WearableConnector {
     return out;
   }
 
+  static double? _sportHr(Object? raw) {
+    final value = double.tryParse(raw?.toString() ?? '');
+    return value != null && value > 0 && value <= 300 ? value : null;
+  }
+
   /// 解析小米云端 `sport_records` 响应。
   static List<WorkoutDraft> parseSportRecordsResponse(Map<String, dynamic> resp) {
     final list = _extractDataList(resp, 'sport_records');
@@ -474,7 +480,7 @@ class XiaomiMiFitnessConnector implements WearableConnector {
       if (durationSec <= 0) continue;
 
       final key = row['key']?.toString().toLowerCase() ?? '';
-      final activity = _mapSportType(key);
+      final activity = WorkoutActivityType.detect(key).code;
       final tzMin = ((row['zone_offset'] as num?)?.toInt()) != null
           ? ((row['zone_offset'] as num).toInt() ~/ 60)
           : DateTime.now().timeZoneOffset.inMinutes;
@@ -487,8 +493,8 @@ class XiaomiMiFitnessConnector implements WearableConnector {
           durationSeconds: durationSec,
           distanceMeters: (val['distance'] as num?)?.toDouble(),
           caloriesKcal: (val['calories'] as num?)?.toDouble(),
-          avgHr: (val['avg_hrm'] as num?)?.toDouble() ?? (val['avg_hr'] as num?)?.toDouble(),
-          maxHr: (val['max_hrm'] as num?)?.toDouble() ?? (val['max_hr'] as num?)?.toDouble(),
+          avgHr: _sportHr(val['avg_hrm']) ?? _sportHr(val['avg_hr']),
+          maxHr: _sportHr(val['max_hrm']) ?? _sportHr(val['max_hr']),
           externalId: _recordId(row, 'sport') ?? 'mi_sport_${key}_$startSec',
         ),
       );
@@ -531,18 +537,5 @@ class XiaomiMiFitnessConnector implements WearableConnector {
       } catch (_) {}
     }
     return null;
-  }
-
-  static String _mapSportType(String key) {
-    if (key.contains('run')) return 'running';
-    if (key.contains('cycl') || key.contains('bike') || key.contains('ride')) {
-      return 'cycling';
-    }
-    if (key.contains('swim')) return 'swimming';
-    if (key.contains('walk') || key.contains('hike')) return 'walking';
-    if (key.contains('strength') || key.contains('weight') || key.contains('free_training')) {
-      return 'strength';
-    }
-    return 'other';
   }
 }
